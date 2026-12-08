@@ -2,6 +2,18 @@
 
 A conversational AI-powered personal expense tracker. Log expenses, add income, and query your spending history — all through natural language chat. Supports English, Hindi, and mixed-language input.
 
+## Two Ways to Use It
+
+| | Web app (this repo) | Agent skill |
+|---|---|---|
+| What it is | Django + React chat app with its own login and wallet | A skill your own AI agent loads (Claude Code, Codex, Cursor and others) |
+| AI | OpenAI, multi-agent pipeline on the server | Your agent does the understanding, no API key needed |
+| Storage | PostgreSQL | Local SQLite file on your machine |
+| Needs | Python, Node.js, PostgreSQL, OpenAI key | Python 3.8+ only |
+| Get it | Setup instructions below | Free on Agensi: **[Spend Sense AI Logbook](https://www.agensi.io/skills/spend-sense-ai-logbook)** |
+
+The skill is a lightweight, single-user version of the same idea. It logs expenses and income by chat in English, Hindi or Hinglish, and answers questions such as "food ka kharcha last month?". All data stays in `~/.spend-sense/ledger.db`, and it makes no network calls.
+
 ## Features
 
 - **Chat-based expense logging** — Type "Chips 50" or "Auto 120" and the AI logs it automatically
