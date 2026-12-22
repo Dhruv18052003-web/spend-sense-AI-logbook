@@ -6,6 +6,8 @@ exponential backoff. Without a timeout a stalled request would hang a worker.
 from django.conf import settings
 from openai import OpenAI
 
+MODEL = settings.OPENAI_MODEL
+
 client = OpenAI(
     timeout=settings.OPENAI_TIMEOUT_SECONDS,
     max_retries=settings.OPENAI_MAX_RETRIES,

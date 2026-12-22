@@ -2,7 +2,7 @@ import logging
 import re
 from semantic.models import semanticConcept
 import json 
-from chat.llm import client
+from chat.llm import MODEL, client
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ def resolve_semantic(user ,raw_label:str) -> semanticConcept:
     }
 
     response = client.chat.completions.create(
-        model= 'gpt-5-mini',
+        model=MODEL,
         messages = [
             {
                 "role": "system", 

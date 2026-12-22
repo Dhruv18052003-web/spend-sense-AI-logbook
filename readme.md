@@ -31,7 +31,7 @@ The skill is a lightweight, single-user version of the same idea. It logs expens
 | Layer | Technology |
 |-------|-----------|
 | Backend | Django 6.0, Django REST Framework |
-| AI/LLM | OpenAI GPT-5-mini |
+| AI/LLM | OpenAI (model set by `OPENAI_MODEL`, default `gpt-6.1-terra`) |
 | Database | PostgreSQL |
 | Auth | SimpleJWT (access + refresh tokens) |
 | Frontend | React 19, Vite 7, Tailwind CSS 4 |

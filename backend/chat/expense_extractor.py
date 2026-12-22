@@ -1,5 +1,5 @@
 import json
-from chat.llm import client
+from chat.llm import MODEL, client
 from datetime import date
 
 
@@ -52,7 +52,7 @@ def extract_expense(user_message: str, today: date | None = None) -> dict:
     """
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": _build_system_prompt(today or date.today())},
             {"role": "user", "content": user_message}

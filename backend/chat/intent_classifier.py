@@ -1,6 +1,6 @@
 import logging
 import json
-from chat.llm import client
+from chat.llm import MODEL, client
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def classify_intent(user_message: str) -> dict:
     logger.debug("user_message: %s", user_message)
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message}

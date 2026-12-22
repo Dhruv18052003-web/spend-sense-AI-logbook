@@ -2,7 +2,7 @@ import json
 import logging
 import re
 
-from chat.llm import client
+from chat.llm import MODEL, client
 from semantic.models import semanticConcept
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def select_semantic_ids(user_message: str, phrase: str) -> list:
         "available_categories": concepts,
     }
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps(payload)},

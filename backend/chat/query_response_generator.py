@@ -1,6 +1,6 @@
 import logging
 import json
-from chat.llm import client
+from chat.llm import MODEL, client
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ def generate_query_response(user_message: str, event_data: dict) -> str:
     }
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {
                 "role": "system",

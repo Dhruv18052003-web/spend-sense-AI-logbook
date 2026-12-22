@@ -48,6 +48,8 @@ if not os.environ.get("OPENAI_API_KEY") and not env_bool("ALLOW_MISSING_OPENAI_K
     )
 
 
+# Model used by every AI step. Models get retired, so keep this configurable.
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-6.1-terra")
 OPENAI_TIMEOUT_SECONDS = float(os.environ.get("OPENAI_TIMEOUT_SECONDS", "20"))
 OPENAI_MAX_RETRIES = int(os.environ.get("OPENAI_MAX_RETRIES", "2"))
 

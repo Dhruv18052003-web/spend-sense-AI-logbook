@@ -1,5 +1,5 @@
 import json
-from chat.llm import client
+from chat.llm import MODEL, client
 
 
 SYSTEM_PROMPT = """
@@ -26,7 +26,7 @@ Output:
 
 def generate_greeting_response(user_message: str) -> str:
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {
                 "role": "system",

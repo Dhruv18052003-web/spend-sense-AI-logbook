@@ -1,4 +1,4 @@
-from chat.llm import client
+from chat.llm import MODEL, client
 import json
 
 
@@ -46,7 +46,7 @@ def generate_log_expense_response(user_message: str, event_data: dict) -> str:
     }
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps(user_payload)}

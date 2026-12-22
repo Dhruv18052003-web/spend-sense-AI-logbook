@@ -1,7 +1,7 @@
 import logging
 import json
 from datetime import date
-from chat.llm import client
+from chat.llm import MODEL, client
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ def extract_query(user_message: str, today: date | None = None) -> dict:
     logger.debug("user_message: %s", user_message)
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": prompt},
             {"role": "user", "content": user_message}

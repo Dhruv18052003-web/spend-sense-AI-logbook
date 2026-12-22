@@ -1,5 +1,5 @@
 import json 
-from chat.llm import client
+from chat.llm import MODEL, client
 
 
 SYSTEM_PROMPT = """
@@ -36,7 +36,7 @@ def add_money_extractor(user_message: str) -> dict:
     """
 
     response = client.chat.completions.create(
-        model = "gpt-5-mini",
+        model=MODEL,
 
         messages = [
             {
