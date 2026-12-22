@@ -421,3 +421,28 @@ class SelectSemanticIdsTests(TestCase):
 
     def test_empty_list_is_respected(self):
         self.assertEqual(self.select('{"semantic_ids": []}'), [])
+
+
+class ResponseGeneratorPromptTests(SimpleTestCase):
+    def system_prompt_used(self, event):
+        from types import SimpleNamespace
+
+        from chat import response_generator
+
+        fake = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+        with patch.object(response_generator.client.chat.completions, "create", return_value=fake) as create:
+            response_generator.generate_log_expense_response("Bought coffee", event)
+        return create.call_args.kwargs["messages"][0]["content"]
+
+    def test_incomplete_events_ask_instead_of_confirming(self):
+        for event in ("log_expense_incomplete", "add_money_incomplete"):
+            with self.subTest(event=event):
+                prompt = self.system_prompt_used({"event": event, "missing_fields": ["amount"]})
+                self.assertIn("NOTHING was saved", prompt)
+                self.assertNotIn("Affirm the user", prompt)
+
+    def test_complete_events_still_confirm(self):
+        for event in ("log_expense", "add_money"):
+            with self.subTest(event=event):
+                prompt = self.system_prompt_used({"event": event})
+                self.assertIn("Affirm the user", prompt)
