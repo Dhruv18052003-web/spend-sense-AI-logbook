@@ -1,7 +1,13 @@
+import logging
+import re
 from semantic.models import semanticConcept
 import json 
 from openai import OpenAI
 
+logger = logging.getLogger(__name__)
+
+MISC_SEMANTIC_ID = "miscellaneous"
+SEMANTIC_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,99}$")
 client = OpenAI()
 
 SYSTEM_PROMPT = """
@@ -37,6 +43,16 @@ Output format (create new):
 }}
 """
 
+
+def get_miscellaneous_concept() -> semanticConcept:
+    """Return the catch-all concept, creating it if it does not exist yet."""
+    concept, _ = semanticConcept.objects.get_or_create(
+        semantic_id=MISC_SEMANTIC_ID,
+        defaults={"description": "Expenses that do not fit any other category"},
+    )
+    return concept
+
+
 def resolve_semantic(user ,raw_label:str) -> semanticConcept:
 
     """
@@ -44,12 +60,12 @@ def resolve_semantic(user ,raw_label:str) -> semanticConcept:
     Matches existing or creates a new one if needed.
     """
 
-    print("[SemanticResolver] raw_label:", raw_label)
+    logger.debug("raw_label: %s", raw_label)
 
     existing_semantic_concepts = list(
         semanticConcept.objects.values('semantic_id', 'description')
     )
-    print("[SemanticResolver] existing_semantic_count:", len(existing_semantic_concepts))
+    logger.debug("existing_semantic_count: %s", len(existing_semantic_concepts))
 
     user_prompt = {
         "raw_label": raw_label,
@@ -72,41 +88,42 @@ def resolve_semantic(user ,raw_label:str) -> semanticConcept:
     )
 
     raw_output = response.choices[0].message.content.strip()
-    print("[SemanticResolver] raw_output:", raw_output)
+    logger.debug("raw_output: %s", raw_output)
 
     try:
         parsed = json.loads(raw_output)
-        print("[SemanticResolver] parsed_output:", parsed)
-    except Exception:
-        print("[SemanticResolver] parse_failed -> fallback miscellaneous")
-        return semanticConcept.objects.get(
-            semantic_id="miscellaneous"
-        )
-    
-    if parsed.get("action") == 'match':
-        semantic_id = parsed.get("semantic_id")
-        print("[SemanticResolver] action=match semantic_id:", semantic_id)
-        return semanticConcept.objects.get(semantic_id=semantic_id)
+    except json.JSONDecodeError:
+        logger.warning("parse_failed -> fallback miscellaneous")
+        return get_miscellaneous_concept()
 
+    if not isinstance(parsed, dict):
+        logger.warning("unexpected_output_type -> fallback miscellaneous")
+        return get_miscellaneous_concept()
 
-    elif parsed.get("action") == 'create':
-        semantic_id = parsed.get("semantic_id")
+    logger.debug("parsed_output: %s", parsed)
+    action = parsed.get("action")
+    semantic_id = parsed.get("semantic_id")
+
+    if action == "match":
+        concept = semanticConcept.objects.filter(semantic_id=semantic_id).first()
+        if concept is None:
+            logger.warning("matched unknown semantic_id=%r -> fallback miscellaneous", semantic_id)
+            return get_miscellaneous_concept()
+        logger.debug("action=match semantic_id: %s", semantic_id)
+        return concept
+
+    if action == "create":
+        if not isinstance(semantic_id, str) or not SEMANTIC_ID_RE.match(semantic_id):
+            logger.warning("invalid new semantic_id=%r -> fallback miscellaneous", semantic_id)
+            return get_miscellaneous_concept()
         description = parsed.get("description")
-        print("[SemanticResolver] action=create semantic_id:", semantic_id)
-
+        description = description.strip() if isinstance(description, str) else ""
+        logger.debug("action=create semantic_id: %s", semantic_id)
         concept, _ = semanticConcept.objects.get_or_create(
             semantic_id=semantic_id,
-            defaults={"description": description}
+            defaults={"description": description},
         )
         return concept
 
-    #6 Ultimate fallback
-    print("[SemanticResolver] unknown_action -> fallback miscellaneous")
-    return semanticConcept.objects.get(
-        semantic_id="miscellaneous"
-    )
-
-
-
-
-
+    logger.warning("unknown_action=%r -> fallback miscellaneous", action)
+    return get_miscellaneous_concept()

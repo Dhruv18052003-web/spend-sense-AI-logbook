@@ -1,7 +1,9 @@
+import logging
 import json
 from datetime import date
 from openai import OpenAI
 
+logger = logging.getLogger(__name__)
 client = OpenAI()
 
 SYSTEM_PROMPT = """
@@ -74,7 +76,7 @@ def extract_query(user_message: str) -> dict:
         CURRENT_DATE=date.today().isoformat()
     )
 
-    print("[QueryExtractor] user_message:", user_message)
+    logger.debug("user_message: %s", user_message)
 
     response = client.chat.completions.create(
         model="gpt-5-mini",
@@ -86,12 +88,12 @@ def extract_query(user_message: str) -> dict:
     )
 
     raw_output = response.choices[0].message.content.strip()
-    print("[QueryExtractor] raw_output:", raw_output)
+    logger.debug("raw_output: %s", raw_output)
 
     try:
         parsed = json.loads(raw_output)
     except json.JSONDecodeError:
-        print("[QueryExtractor] parse_failed -> fallback unsupported query")
+        logger.warning("parse_failed -> fallback unsupported query")
         # Safe fallback: treat as unsupported query
         return {
             "query_type": None,
@@ -106,5 +108,5 @@ def extract_query(user_message: str) -> dict:
         "semantic_concept": parsed.get("semantic_concept"),
         "time_range": parsed.get("time_range"),
     }
-    print("[QueryExtractor] parsed_result:", result)
+    logger.debug("parsed_result: %s", result)
     return result

@@ -146,3 +146,81 @@ class ChatLogsModelTests(TestCase):
         ChatLogs.objects.create(user=user, user_prompt="a", ai_response="b")
         user.delete()
         self.assertEqual(ChatLogs.objects.count(), 0)
+
+
+class SemanticResolverTests(TestCase):
+    def resolve(self, llm_output):
+        from types import SimpleNamespace
+        from chat import semantic_resolver
+
+        fake = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=llm_output))]
+        )
+        with patch.object(semantic_resolver.client.chat.completions, "create", return_value=fake):
+            return semantic_resolver.resolve_semantic(None, "chai")
+
+    def test_miscellaneous_exists_after_migrations(self):
+        self.assertTrue(semanticConcept.objects.filter(semantic_id="miscellaneous").exists())
+
+    def test_match_existing(self):
+        semanticConcept.objects.create(semantic_id="t_beverages", description="d")
+        out = self.resolve('{"action": "match", "semantic_id": "t_beverages"}')
+        self.assertEqual(out.semantic_id, "t_beverages")
+
+    def test_match_unknown_id_falls_back(self):
+        out = self.resolve('{"action": "match", "semantic_id": "does_not_exist"}')
+        self.assertEqual(out.semantic_id, "miscellaneous")
+
+    def test_bad_json_falls_back(self):
+        self.assertEqual(self.resolve("not json").semantic_id, "miscellaneous")
+
+    def test_non_object_json_falls_back(self):
+        self.assertEqual(self.resolve("[1, 2]").semantic_id, "miscellaneous")
+
+    def test_unknown_action_falls_back(self):
+        self.assertEqual(self.resolve('{"action": "wat"}').semantic_id, "miscellaneous")
+
+    def test_create_new_concept(self):
+        out = self.resolve('{"action": "create", "semantic_id": "pet_care", "description": "Pets"}')
+        self.assertEqual((out.semantic_id, out.description), ("pet_care", "Pets"))
+
+    def test_create_without_description_does_not_crash(self):
+        out = self.resolve('{"action": "create", "semantic_id": "pet_care", "description": null}')
+        self.assertEqual(out.description, "")
+
+    def test_create_with_invalid_id_falls_back(self):
+        for bad in ("Pet Care", "", "x" * 200, None):
+            with self.subTest(bad=bad):
+                import json
+                out = self.resolve(json.dumps({"action": "create", "semantic_id": bad, "description": "d"}))
+                self.assertEqual(out.semantic_id, "miscellaneous")
+
+
+class LoggingTests(SimpleTestCase):
+    def test_no_print_statements_in_app_code(self):
+        import pathlib
+        import re
+
+        root = pathlib.Path(__file__).resolve().parent
+        offenders = [
+            str(p.relative_to(root))
+            for p in root.rglob("*.py")
+            if "migrations" not in p.parts and p.name != "tests.py"
+            and re.search(r"^\s*print\(", p.read_text(encoding="utf-8"), re.M)
+        ]
+        self.assertEqual(offenders, [])
+
+    def test_fallback_logs_a_warning(self):
+        from chat import semantic_resolver  # noqa: F401
+
+        with self.assertLogs("chat.intent_classifier", level="WARNING") as cm:
+            from types import SimpleNamespace
+            from chat import intent_classifier
+
+            fake = SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="garbage"))]
+            )
+            with patch.object(intent_classifier.client.chat.completions, "create", return_value=fake):
+                out = intent_classifier.classify_intent("hi")
+        self.assertEqual(out, {"intent": "query_analysis"})
+        self.assertIn("parse_failed", cm.output[0])

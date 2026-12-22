@@ -1,6 +1,8 @@
+import logging
 import json
 from openai import OpenAI
 
+logger = logging.getLogger(__name__)
 client = OpenAI()
 
 SYSTEM_PROMPT = """
@@ -38,8 +40,8 @@ def generate_query_response(user_message: str, event_data: dict) -> str:
     Generates a user-facing reply for query intents (read-only).
     """
 
-    print("[QueryResponseGenerator] user_message:", user_message)
-    print("[QueryResponseGenerator] event_data:", event_data)
+    logger.debug("user_message: %s", user_message)
+    logger.debug("event_data: %s", event_data)
 
     payload = {
         "user_message": user_message,
@@ -62,5 +64,5 @@ def generate_query_response(user_message: str, event_data: dict) -> str:
     )
 
     reply = response.choices[0].message.content.strip()
-    print("[QueryResponseGenerator] reply:", reply)
+    logger.debug("reply: %s", reply)
     return reply

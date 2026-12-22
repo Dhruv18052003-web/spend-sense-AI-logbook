@@ -130,6 +130,19 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
+### Logging
+
+The backend uses Python's built-in `logging` module (no extra packages). In `settings.py` add:
+
+```python
+from .logging_config import LOGGING
+```
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `LOG_LEVEL` | `INFO` | `DEBUG` also logs user message text and raw LLM output. Use only locally. |
+| `LOG_TO_FILE` | off | Set to `1` to also write a rotating file at `backend/logs/app.log`. |
+
 ### Frontend Setup
 
 ```bash

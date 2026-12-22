@@ -23,7 +23,7 @@ from chat.gretting_response import generate_greeting_response
 from chat.query_scope_agent import classify_query_scope
 from chat.semantic_expansion_agent import expand_semantic_scope
 
-logger = logging.getLogger("chat")
+logger = logging.getLogger(__name__)
 
 
 class ChatView(APIView):
@@ -74,12 +74,8 @@ class ChatView(APIView):
 
         intent_result = classify_intent(user_message)
         intent = intent_result.get("intent")
-        logger.info(
-            "intent_classified user=%s intent=%s message=%s",
-            user.username,
-            intent,
-            user_message,
-        )
+        # Message text is deliberately not logged at INFO (privacy); see DEBUG logs.
+        logger.info("intent_classified user_id=%s intent=%s", user.pk, intent)
 
         if intent == "log_expense":
             return self.handle_log_expense(user, user_message)
@@ -273,19 +269,19 @@ class ChatView(APIView):
 
     def handle_query(self, user, user_message):
 
-        print("[QueryFlow] step=1 start user_message:", user_message)
+        logger.debug("query_flow start user_message: %s", user_message)
 
         # 1) Extract structured query info using LLM
         query = extract_query(user_message)
-        print("[QueryFlow] extracted_query:", query)
+        logger.debug("extracted_query: %s", query)
 
         query_type = query.get("query_type")
         metric = query.get("metric")
         semantic = query.get("semantic_concept")
         time_range = query.get("time_range")
 
-        print(
-            "[QueryFlow] step=2 extracted_fields:",
+        logger.debug(
+            "extracted_fields: %s",
             {
                 "query_type": query_type,
                 "metric": metric,
@@ -296,7 +292,7 @@ class ChatView(APIView):
 
         # 2) Validate minimum required fields
         if not query_type or not metric or not time_range:
-            print("[QueryFlow] validation_failed -> query_unsupported")
+            logger.warning("query validation failed (missing type/metric/time_range) -> query_unsupported")
             reply_text = generate_query_response(
                 user_message,
                 {"event": "query_unsupported"}
@@ -312,42 +308,38 @@ class ChatView(APIView):
 
         # 3) Resolve time range
         start_date, end_date = self.resolve_time_range(time_range)
-        print("[QueryFlow] step=3 time_range_resolved:", start_date, end_date)
+        logger.debug("time_range_resolved: %s to %s", start_date, end_date)
 
         # 4) Base queryset (user + date filter)
         qs = Records.objects.filter(user=user)
-        print("[QueryFlow] step=4 base_count:", qs.count())
 
         if start_date and end_date:
             qs = qs.filter(spent_at__range=(start_date, end_date))
-            print("[QueryFlow] step=4 after_date_filter_count:", qs.count())
 
         # 5) Apply semantic filtering if present
         if semantic:
             try:
                 resolved_concept = resolve_semantic(user, semantic)
-                print("[QueryFlow] step=5 resolved_semantic:", resolved_concept.semantic_id)
+                logger.debug("resolved_semantic: %s", resolved_concept.semantic_id)
 
                 scope = classify_query_scope(user_message, resolved_concept.semantic_id)
-                print("[QueryFlow] step=5 scope:", scope)
+                logger.debug("query scope: %s", scope)
 
                 if scope == "specific":
                     qs = qs.filter(semantic_concept=resolved_concept)
-                    print("[QueryFlow] step=5 specific_filter_count:", qs.count())
 
                 elif scope == "broad":
                     expanded_ids = expand_semantic_scope(
                         resolved_concept.semantic_id
                     )
-                    print("[QueryFlow] step=5 expanded_ids:", expanded_ids)
+                    logger.debug("expanded_ids: %s", expanded_ids)
 
                     qs = qs.filter(
                         semantic_concept__semantic_id__in=expanded_ids
                     )
-                    print("[QueryFlow] step=5 broad_filter_count:", qs.count())
 
-            except Exception as exc:
-                print("[QueryFlow] step=5 semantic_filter_failed:", str(exc))
+            except Exception:
+                logger.exception("semantic filtering failed -> query_unsupported")
                 reply_text = generate_query_response(
                     user_message,
                     {"event": "query_unsupported"}
@@ -364,7 +356,7 @@ class ChatView(APIView):
         # 6) Execute query logic
         if query_type == "aggregate" and metric == "total_spent":
             total = qs.aggregate(total=Sum("amount"))["total"] or 0
-            print("[QueryFlow] step=6 branch=aggregate total:", total)
+            logger.debug("branch=aggregate total: %s", total)
 
             event_data = {
                 "event": "query_result",
@@ -378,7 +370,6 @@ class ChatView(APIView):
 
         elif query_type == "list":
             records = qs.order_by("-spent_at")
-            print("[QueryFlow] step=6 branch=list count:", records.count())
 
             event_data = {
                 "event": "query_result",
@@ -398,7 +389,7 @@ class ChatView(APIView):
 
         elif query_type == "boolean" and metric == "spent_any":
             exists = qs.exists()
-            print("[QueryFlow] step=6 branch=boolean exists:", exists)
+            logger.debug("branch=boolean exists: %s", exists)
 
             event_data = {
                 "event": "query_result",
@@ -411,9 +402,9 @@ class ChatView(APIView):
 
         else:
             event_data = {"event": "query_unsupported"}
-            print("[QueryFlow] step=6 branch=unsupported")
+            logger.warning("unsupported query_type/metric: %s/%s", query_type, metric)
 
-        print("[QueryFlow] step=6 event_data:", event_data)
+        logger.debug("event_data: %s", event_data)
 
         # 7) Generate natural language reply
         reply_text = generate_query_response(user_message, event_data)
@@ -426,7 +417,7 @@ class ChatView(APIView):
         )
 
         # 9) Return response
-        print("[QueryFlow] step=9 reply:", reply_text)
+        logger.debug("reply: %s", reply_text)
         return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
     def handle_chitchat(self, user, user_message): 

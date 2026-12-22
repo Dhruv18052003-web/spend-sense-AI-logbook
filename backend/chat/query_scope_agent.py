@@ -1,6 +1,8 @@
+import logging
 import json
 from openai import OpenAI
 
+logger = logging.getLogger(__name__)
 client = OpenAI()
 
 def classify_query_scope(user_message: str, semantic_concept: str) -> str:
@@ -38,8 +40,8 @@ def classify_query_scope(user_message: str, semantic_concept: str) -> str:
     }}
     """
 
-    print("[QueryScopeAgent] user_message:", user_message)
-    print("[QueryScopeAgent] semantic_concept:", semantic_concept)
+    logger.debug("user_message: %s", user_message)
+    logger.debug("semantic_concept: %s", semantic_concept)
 
     user_payload = {
         "user_query": user_message,
@@ -56,19 +58,19 @@ def classify_query_scope(user_message: str, semantic_concept: str) -> str:
 )
 
     raw_output = response.choices[0].message.content.strip()
-    print("[QueryScopeAgent] raw_output:", raw_output)
+    logger.debug("raw_output: %s", raw_output)
 
     try:
         parsed = json.loads(raw_output)
         scope = parsed.get("scope")
-        print("[QueryScopeAgent] parsed_scope:", scope)
+        logger.debug("parsed_scope: %s", scope)
         if scope in {"specific", "broad"}:
             return scope
     except json.JSONDecodeError:
-        print("[QueryScopeAgent] parse_failed")
+        logger.warning("parse_failed")
         pass
 
     # Safe fallback
-    print("[QueryScopeAgent] fallback_scope: specific")
+    logger.warning("fallback_scope: specific")
     return "specific"
     

@@ -1,8 +1,10 @@
+import logging
 import json
 
 from openai import OpenAI
 from semantic.models import semanticConcept as SemanticConcept
 
+logger = logging.getLogger(__name__)
 client = OpenAI()
 
 
@@ -39,12 +41,12 @@ def expand_semantic_scope(base_semantic_id: str) -> list:
         }}
         """
 
-    print("[SemanticExpansionAgent] base_semantic_id:", base_semantic_id)
+    logger.debug("base_semantic_id: %s", base_semantic_id)
 
     all_semantics = list(
         SemanticConcept.objects.values_list("semantic_id", flat=True)
     )
-    print("[SemanticExpansionAgent] available_semantic_count:", len(all_semantics))
+    logger.debug("available_semantic_count: %s", len(all_semantics))
 
     user_payload = {
         "base_semantic_id": base_semantic_id,
@@ -61,12 +63,12 @@ def expand_semantic_scope(base_semantic_id: str) -> list:
     )
 
     raw_output = response.choices[0].message.content.strip()
-    print("[SemanticExpansionAgent] raw_output:", raw_output)
+    logger.debug("raw_output: %s", raw_output)
 
     try:
         parsed = json.loads(raw_output)
         expanded = parsed.get("expanded_semantic_ids")
-        print("[SemanticExpansionAgent] parsed_expanded_ids:", expanded)
+        logger.debug("parsed_expanded_ids: %s", expanded)
 
         if isinstance(expanded, list):
             valid = [sid for sid in expanded if sid in all_semantics]
@@ -74,11 +76,11 @@ def expand_semantic_scope(base_semantic_id: str) -> list:
             if base_semantic_id not in valid:
                 valid.append(base_semantic_id)
 
-            print("[SemanticExpansionAgent] valid_expanded_ids:", valid)
+            logger.debug("valid_expanded_ids: %s", valid)
             return valid
 
     except json.JSONDecodeError:
-        print("[SemanticExpansionAgent] parse_failed")
+        logger.warning("parse_failed")
 
-    print("[SemanticExpansionAgent] fallback_ids:", [base_semantic_id])
+    logger.warning("fallback_ids: %s", [base_semantic_id])
     return [base_semantic_id]
