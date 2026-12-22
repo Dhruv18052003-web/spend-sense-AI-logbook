@@ -279,7 +279,7 @@ If OpenAI is unavailable, the API answers `503` before saving anything. If it fa
 
 * Python AI Developer
 * MSc in Computer Science (Artificial Intelligence Track) @ University of Pisa (Fall 2026)
-* LinkedIn: https://linkedin.com/in/dhruv-joshi-aa8195241
+* LinkedIn: https://linkedin.com/in/dhruv-u-joshi
 * GitHub: https://github.com/Dhruv18052003-web
 
 ## License
