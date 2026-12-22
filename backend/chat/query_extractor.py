@@ -1,8 +1,9 @@
+import logging
 import json
 from datetime import date
-from openai import OpenAI
+from chat.llm import MODEL, client
 
-client = OpenAI()
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
 You are a query extraction engine for a personal finance app.
@@ -54,7 +55,7 @@ Output format:
 """
 
 
-def extract_query(user_message: str) -> dict:
+def extract_query(user_message: str, today: date | None = None) -> dict:
     """
     Extracts structured query intent from user message.
 
@@ -71,13 +72,13 @@ def extract_query(user_message: str) -> dict:
     """
 
     prompt = SYSTEM_PROMPT.format(
-        CURRENT_DATE=date.today().isoformat()
+        CURRENT_DATE=(today or date.today()).isoformat()
     )
 
-    print("[QueryExtractor] user_message:", user_message)
+    logger.debug("user_message: %s", user_message)
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": prompt},
             {"role": "user", "content": user_message}
@@ -86,12 +87,12 @@ def extract_query(user_message: str) -> dict:
     )
 
     raw_output = response.choices[0].message.content.strip()
-    print("[QueryExtractor] raw_output:", raw_output)
+    logger.debug("raw_output: %s", raw_output)
 
     try:
         parsed = json.loads(raw_output)
     except json.JSONDecodeError:
-        print("[QueryExtractor] parse_failed -> fallback unsupported query")
+        logger.warning("parse_failed -> fallback unsupported query")
         # Safe fallback: treat as unsupported query
         return {
             "query_type": None,
@@ -106,5 +107,5 @@ def extract_query(user_message: str) -> dict:
         "semantic_concept": parsed.get("semantic_concept"),
         "time_range": parsed.get("time_range"),
     }
-    print("[QueryExtractor] parsed_result:", result)
+    logger.debug("parsed_result: %s", result)
     return result

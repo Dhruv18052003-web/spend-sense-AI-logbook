@@ -11,6 +11,8 @@ class UserProfile(models.Model):
     )
 
     currency = models.CharField(max_length=5)
+    # IANA name such as "Europe/Rome". Blank means use settings.TIME_ZONE.
+    timezone = models.CharField(max_length=64, blank=True, default="")
 
     def __str__(self):
         return f"{self.user.username} - {self.currency}"

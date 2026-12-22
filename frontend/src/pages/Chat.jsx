@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ExpensesPanel from "../components/ExpensesPanel";
 import { fetchChatHistory, sendChatMessage } from "../services/chat";
 
 export default function Chat() {
@@ -12,6 +13,8 @@ export default function Chat() {
   const [input, setInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState("");
+  const [showExpenses, setShowExpenses] = useState(false);
+  const endOfMessagesRef = useRef(null);
 
   const [remainingAmount, setRemainingAmount] = useState(
     localStorage.getItem("trackedAmount") || "--"
@@ -20,17 +23,40 @@ export default function Chat() {
     localStorage.getItem("trackedCurrency") || "USD"
   );
 
+  // Keep the newest message in view (also after an expense edit or delete note).
+  useEffect(() => {
+    endOfMessagesRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, isSending]);
+
+  // Called by the expenses panel after a list load, edit or delete.
+  const handleBalanceChange = useCallback((balance, nextCurrency) => {
+    if (balance !== undefined && balance !== null) {
+      const next = String(balance);
+      setRemainingAmount(next);
+      localStorage.setItem("trackedAmount", next);
+    }
+    if (typeof nextCurrency === "string" && nextCurrency.trim()) {
+      const code = nextCurrency.trim().toUpperCase();
+      setCurrency(code);
+      localStorage.setItem("trackedCurrency", code);
+    }
+  }, []);
+
+  // A line the app writes itself after an expense is edited or deleted.
+  const handleNote = useCallback((note) => {
+    setMessages((prev) => [...prev, { role: "assistant", content: note }]);
+  }, []);
+
   const hasAuthToken = useMemo(
     () => Boolean(localStorage.getItem("accessToken")),
     []
   );
 
-  if (!hasAuthToken) {
-    window.location.href = "/";
-    return null;
-  }
-
   useEffect(() => {
+    if (!hasAuthToken) {
+      return;
+    }
+
     const loadHistory = async () => {
       try {
         const data = await fetchChatHistory(50);
@@ -56,7 +82,12 @@ export default function Chat() {
     };
 
     loadHistory();
-  }, []);
+  }, [hasAuthToken]);
+
+  if (!hasAuthToken) {
+    window.location.href = "/";
+    return null;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -122,7 +153,14 @@ export default function Chat() {
               {currency} {remainingAmount}
             </p>
           </div>
-          <div className="justify-self-end">
+          <div className="flex gap-2 justify-self-end">
+            <button
+              type="button"
+              onClick={() => setShowExpenses(true)}
+              className="rounded-lg border border-slate-400 px-3 py-2 text-sm text-slate-100 transition hover:bg-slate-500"
+            >
+              Expenses
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -151,6 +189,7 @@ export default function Chat() {
               Thinking...
             </div>
           )}
+          <div ref={endOfMessagesRef} />
         </div>
 
         {error && (
@@ -175,6 +214,14 @@ export default function Chat() {
           </button>
         </form>
       </div>
+
+      <ExpensesPanel
+        isOpen={showExpenses}
+        onClose={() => setShowExpenses(false)}
+        currency={currency}
+        onBalanceChange={handleBalanceChange}
+        onNote={handleNote}
+      />
     </div>
   );
 }

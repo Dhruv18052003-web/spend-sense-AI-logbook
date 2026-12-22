@@ -3,6 +3,7 @@ from rest_framework import serializers
 from decimal import Decimal
 
 from .models import UserProfile, Wallet
+from .timezones import is_valid_timezone
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
@@ -10,6 +11,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
     last_name = serializers.CharField(write_only=True, max_length=150)
     password = serializers.CharField(write_only=True, min_length=8)
     currency = serializers.CharField(write_only=True, max_length=5)
+    timezone = serializers.CharField(write_only=True, max_length=64, required=False, allow_blank=True)
     amount = serializers.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -25,6 +27,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             "username",
             "password",
             "currency",
+            "timezone",
             "amount",
         ]
 
@@ -33,6 +36,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         last_name = validated_data.pop("last_name")
         currency = validated_data.pop("currency")
         amount = validated_data.pop("amount")
+        timezone = validated_data.pop("timezone", "").strip()
 
         user = User.objects.create_user(
             username=validated_data["username"],
@@ -41,9 +45,17 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             last_name=last_name,
         )
 
-        UserProfile.objects.create(user=user, currency=currency)
+        UserProfile.objects.create(user=user, currency=currency, timezone=timezone)
         Wallet.objects.create(user=user, balance=amount)
         return user
+
+    def validate_timezone(self, value):
+        value = value.strip()
+        if value and not is_valid_timezone(value):
+            raise serializers.ValidationError(
+                "Unknown time zone. Use an IANA name such as Europe/Rome."
+            )
+        return value
 
     def validate_currency(self, value):
         cleaned = value.strip().upper()
@@ -56,3 +68,15 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
 
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
+
+
+class TimezoneSerializer(serializers.Serializer):
+    timezone = serializers.CharField(max_length=64)
+
+    def validate_timezone(self, value):
+        value = value.strip()
+        if not is_valid_timezone(value):
+            raise serializers.ValidationError(
+                "Unknown time zone. Use an IANA name such as Europe/Rome."
+            )
+        return value

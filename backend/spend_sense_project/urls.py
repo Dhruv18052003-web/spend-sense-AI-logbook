@@ -16,21 +16,19 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
-from rest_framework_simplejwt.views import (
-    TokenObtainPairView,
-    TokenRefreshView,
-)
+from rest_framework_simplejwt.views import TokenRefreshView
+from users.views import LoginAPIView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
 
     #JWT Setup 
-    path('api/auth/login/', TokenObtainPairView.as_view(), name= 'Get access and refresh on Login'),
+    path('api/auth/login/', LoginAPIView.as_view(), name= 'Get access and refresh on Login'),
     path('api/auth/refresh/', TokenRefreshView.as_view(), name = 'Refresh Access Token'),
 
     #App Setup
     path('api/chat/', include('chat.urls')),
-    # path('api/records/', include('records.urls')),
+    path('api/records/', include('records.urls')),
     # path('api/semantic/', include('semantic.urls')),
     path('api/users/', include('users.urls')),   
 ]

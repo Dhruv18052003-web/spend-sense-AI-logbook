@@ -1,14 +1,15 @@
 import json
-from openai import OpenAI
+from chat.llm import MODEL, client
 from datetime import date
 
-client = OpenAI()
 
 
-SYSTEM_PROMPT = f"""
+def _build_system_prompt(today: date) -> str:
+    """Built per call so "today" is never stale in a long-running server."""
+    return f"""
 You are an expense extraction engine for a household money assistant.
 
-Today’s date is: {date.today().isoformat()}
+Today’s date is: {today.isoformat()}
 
 Your ONLY task is to extract expense details from the user's message.
 If the message is NOT about spending money, return null for all fields.
@@ -18,8 +19,8 @@ Extract ONLY the following fields:
 - amount: numeric value of money spent
 - spent_at:
     - Return an ISO date (YYYY-MM-DD) if a date is explicitly mentioned
-    - If user says "today" / "aaj", return {date.today().isoformat()}
-    - If user says "yesterday" / "kal", return the date one day before {date.today().isoformat()}
+    - If user says "today" / "aaj", return {today.isoformat()}
+    - If user says "yesterday" / "kal", return the date one day before {today.isoformat()}
     - Return null if the user does NOT mention any date
 
 Rules:
@@ -40,19 +41,20 @@ Output format:
 """
 
 
-def extract_expense(user_message: str) -> dict:
+def extract_expense(user_message: str, today: date | None = None) -> dict:
     """
     Extracts expense details from user message.
 
     Contract:
     - spent_at is None IF user did not mention a date
     - Backend must decide default date (usually today)
+    - `today` is the user's local date; defaults to the server date
     """
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": _build_system_prompt(today or date.today())},
             {"role": "user", "content": user_message}
         ],
         temperature=1  # IMPORTANT: deterministic extraction

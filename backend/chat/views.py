@@ -1,34 +1,35 @@
 import logging
-from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Sum
+from openai import OpenAIError
 from records.models import Records
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from users.currency import get_user_currency
 from users.models import Wallet
+from users.timezones import user_today
 
 from chat.add_money_extractor import add_money_extractor
 from chat.intent_classifier import classify_intent
-from chat.models import ChatLogs
-from chat.query_extractor import extract_query
-from chat.query_response_generator import generate_query_response
+from chat.models import ChatLogs, PendingEntry
 from chat.response_generator import generate_log_expense_response
 from chat.semantic_resolver import resolve_semantic
-from chat.services.expense_pipeline import process_expense_message
+from chat.services import pending
+from chat.services.query_pipeline import answer_query
+from chat.services.expense_pipeline import parse_positive_amount, process_expense_message
 from chat.chitchat_response import generate_chitchat_response
 from chat.gretting_response import generate_greeting_response
-from chat.query_scope_agent import classify_query_scope
-from chat.semantic_expansion_agent import expand_semantic_scope
 
-logger = logging.getLogger("chat")
+logger = logging.getLogger(__name__)
 
 
 class ChatView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "chat"
 
     def get(self, request):
         user = request.user
@@ -48,7 +49,8 @@ class ChatView(APIView):
 
         messages = []
         for log in logs:
-            messages.append({"role": "user", "content": log.user_prompt})
+            if log.user_prompt:
+                messages.append({"role": "user", "content": log.user_prompt})
             messages.append({"role": "assistant", "content": log.ai_response})
 
         wallet, _ = Wallet.objects.get_or_create(user=user)
@@ -64,6 +66,17 @@ class ChatView(APIView):
         )
 
     def post(self, request):
+        try:
+            return self._dispatch(request)
+        except OpenAIError:
+            # Raised before anything is saved (replies after a save are handled separately).
+            logger.exception("openai_unavailable user_id=%s", request.user.pk)
+            return Response(
+                {"error": "The AI service is temporarily unavailable. Please try again in a moment."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+    def _dispatch(self, request):
         user = request.user
         user_message = request.data.get("message")
 
@@ -73,14 +86,18 @@ class ChatView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        active = pending.get_active(user)
+        if active is not None:
+            response = self._complete_pending(user, user_message, active)
+            if response is not None:
+                return response
+            # Unrelated message: forget the old question and handle this normally.
+            pending.clear(user)
+
         intent_result = classify_intent(user_message)
         intent = intent_result.get("intent")
-        logger.info(
-            "intent_classified user=%s intent=%s message=%s",
-            user.username,
-            intent,
-            user_message,
-        )
+        # Message text is deliberately not logged at INFO (privacy); see DEBUG logs.
+        logger.info("intent_classified user_id=%s intent=%s", user.pk, intent)
 
         if intent == "log_expense":
             return self.handle_log_expense(user, user_message)
@@ -98,11 +115,26 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @staticmethod
+    def _safe_reply(generate, fallback, *args):
+        """
+        Used for replies generated AFTER data was saved. If the AI is down the
+        user still gets a plain confirmation, so they do not retry and
+        double-log the same expense.
+        """
+        try:
+            return generate(*args)
+        except OpenAIError:
+            logger.exception("reply_generation_failed -> using fallback text")
+            return fallback
+
+    def _locked_wallet(self, user):
+        """Fetch the user's wallet with a row lock. Call inside transaction.atomic()."""
+        wallet, _ = Wallet.objects.select_for_update().get_or_create(user=user)
+        return wallet
+
     def _get_user_currency(self, user):
-        profile = getattr(user, "profile", None)
-        if profile and profile.currency:
-            return profile.currency
-        return "INR"
+        return get_user_currency(user)
 
     def handle_log_expense(self, user, user_message):
         result = process_expense_message(user, user_message)
@@ -114,6 +146,17 @@ class ChatView(APIView):
             missing_fields.append("amount")
 
         if missing_fields:
+            # Remember a half-finished entry (item OR amount known) so a short
+            # reply like "50" can complete it.
+            if len(missing_fields) == 1:
+                pending.remember(
+                    user,
+                    PendingEntry.KIND_EXPENSE,
+                    source_message=user_message,
+                    raw_label=result.get("raw_label") or "",
+                    amount=result.get("amount"),
+                    spent_at=result.get("spent_at"),
+                )
             event_data = {
                 "event": "log_expense_incomplete",
                 "missing_fields": missing_fields,
@@ -126,37 +169,57 @@ class ChatView(APIView):
             )
             return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
+        return self._record_expense(
+            user,
+            user_message=user_message,
+            source_message=user_message,
+            label=result["raw_label"],
+            amount=result["amount"],
+            spent_at=result["spent_at"],
+            concept=result["semantic_concept"],
+        )
+
+    def _record_expense(self, user, user_message, source_message, label, amount, spent_at, concept):
+        """Save an expense, update the wallet, reply. Shared by direct and follow-up entries."""
+        # DB writes only inside the transaction. The row lock on the wallet
+        # prevents lost updates; the LLM call happens after commit so the
+        # lock is never held during a network request.
         with transaction.atomic():
             Records.objects.create(
                 user=user,
-                raw_label=result["raw_label"],
-                semantic_concept=result["semantic_concept"],
-                amount=result["amount"],
-                spent_at=result["spent_at"],
+                raw_label=label,
+                semantic_concept=concept,
+                amount=amount,
+                spent_at=spent_at,
             )
 
-            wallet, _ = Wallet.objects.get_or_create(user=user)
-            expense_amount = Decimal(str(result["amount"]))
-            wallet.balance -= expense_amount
+            wallet = self._locked_wallet(user)
+            wallet.balance -= amount
             wallet.save()
+            pending.clear(user)
 
-            currency_code = self._get_user_currency(user)
+        currency_code = self._get_user_currency(user)
 
-            event_data = {
-                "event": "log_expense",
-                "item": result["raw_label"],
-                "amount": result["amount"],
-                "currency": currency_code,
-                "spent_at": result["spent_at"].isoformat(),
-            }
+        event_data = {
+            "event": "log_expense",
+            "item": label,
+            "amount": str(amount),
+            "currency": currency_code,
+            "spent_at": spent_at.isoformat(),
+        }
 
-            reply_text = generate_log_expense_response(user_message, event_data)
+        reply_text = self._safe_reply(
+            generate_log_expense_response,
+            f"Noted: {label} {amount} {currency_code}.",
+            source_message,
+            event_data,
+        )
 
-            ChatLogs.objects.create(
-                user=user,
-                user_prompt=user_message,
-                ai_response=reply_text,
-            )
+        ChatLogs.objects.create(
+            user=user,
+            user_prompt=user_message,
+            ai_response=reply_text,
+        )
 
         return Response(
             {
@@ -167,16 +230,46 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    def _complete_pending(self, user, user_message, entry):
+        """
+        Try to use this message as the answer to the app's last question.
+        Returns a Response if it did, or None if the message is something else.
+        """
+        if entry.kind == PendingEntry.KIND_INCOME:
+            amount = pending.parse_bare_amount(user_message)
+            if amount is None:
+                return None
+            return self._apply_income(user, user_message, entry.source_message, amount)
+
+        # Expense
+        if entry.amount is None:  # the amount was missing
+            amount = pending.parse_bare_amount(user_message)
+            if amount is None:
+                return None
+            label = entry.raw_label
+        else:  # the item was missing
+            candidate = pending.parse_item_candidate(user_message)
+            if candidate is None:
+                return None
+            amount, label = entry.amount, candidate
+
+        concept = resolve_semantic(user, label)
+        return self._record_expense(
+            user,
+            user_message=user_message,
+            source_message=entry.source_message,
+            label=label,
+            amount=amount,
+            spent_at=entry.spent_at or user_today(user),
+            concept=concept,
+        )
+
     def handle_add_money(self, user, user_message):
         extracted = add_money_extractor(user_message)
-        amount = extracted.get("amount")
+        amount = parse_positive_amount(extracted.get("amount"))
 
-        try:
-            amount = Decimal(str(amount))
-        except (InvalidOperation, TypeError):
-            amount = None
-
-        if amount is None or amount <= 0:
+        if amount is None:
+            pending.remember(user, PendingEntry.KIND_INCOME, source_message=user_message)
             event_data = {
                 "event": "add_money_incomplete",
                 "missing_fields": ["amount"],
@@ -191,26 +284,37 @@ class ChatView(APIView):
 
             return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
+        return self._apply_income(user, user_message, user_message, amount)
+
+    def _apply_income(self, user, user_message, source_message, amount):
+        """Add money to the wallet and reply. Shared by direct and follow-up entries."""
         with transaction.atomic():
-            wallet, _ = Wallet.objects.get_or_create(user=user)
-            wallet.balance += Decimal(str(amount))
+            wallet = self._locked_wallet(user)
+            wallet.balance += amount
             wallet.save()
-            currency_code = self._get_user_currency(user)
+            pending.clear(user)
 
-            event_data = {
-                "event": "add_money",
-                "amount": str(amount),
-                "currency": currency_code,
-                "remaining_balance": str(wallet.balance),
-            }
+        currency_code = self._get_user_currency(user)
 
-            reply_text = generate_log_expense_response(user_message, event_data)
+        event_data = {
+            "event": "add_money",
+            "amount": str(amount),
+            "currency": currency_code,
+            "remaining_balance": str(wallet.balance),
+        }
 
-            ChatLogs.objects.create(
-                user=user,
-                user_prompt=user_message,
-                ai_response=reply_text,
-            )
+        reply_text = self._safe_reply(
+            generate_log_expense_response,
+            f"Added {amount} {currency_code}. Balance: {wallet.balance}.",
+            source_message,
+            event_data,
+        )
+
+        ChatLogs.objects.create(
+            user=user,
+            user_prompt=user_message,
+            ai_response=reply_text,
+        )
 
         return Response(
             {
@@ -221,208 +325,19 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
-    def resolve_time_range(self, time_range: dict):
-        today = date.today()
-
-        if not time_range:
-            return None, None
-
-        range_type = time_range.get("type")
-        value = time_range.get("value")
-
-        if range_type == "today":
-            return today, today
-
-        if range_type == "yesterday":
-            y = today - timedelta(days=1)
-            return y, y
-
-        if range_type == "this_month":
-            start = today.replace(day=1)
-            return start, today
-
-        if range_type == "last_month":
-            first_this_month = today.replace(day=1)
-            last_month_end = first_this_month - timedelta(days=1)
-            last_month_start = last_month_end.replace(day=1)
-            return last_month_start, last_month_end
-
-        if range_type == "last_n_days" and value:
-            start = today - timedelta(days=value)
-            return start, today
-
-        return None, None
-    
-    def apply_semantic_filter(qs, user, user_message, semantic):
-        resolved_concept = resolve_semantic(user, semantic)
-        scope = classify_query_scope(user_message, semantic)
-
-        if scope == "specific":
-            return qs.filter(semantic_concept=resolved_concept)
-
-        expanded_ids = expand_semantic_scope(resolved_concept.semantic_id)
-
-        return qs.filter(
-            semantic_concept__semantic_id__in=expanded_ids
-        )
-
-
     def handle_query(self, user, user_message):
-
-        print("[QueryFlow] step=1 start user_message:", user_message)
-
-        # 1) Extract structured query info using LLM
-        query = extract_query(user_message)
-        print("[QueryFlow] extracted_query:", query)
-
-        query_type = query.get("query_type")
-        metric = query.get("metric")
-        semantic = query.get("semantic_concept")
-        time_range = query.get("time_range")
-
-        print(
-            "[QueryFlow] step=2 extracted_fields:",
-            {
-                "query_type": query_type,
-                "metric": metric,
-                "semantic": semantic,
-                "time_range": time_range,
-            },
+        reply_text = answer_query(
+            user=user,
+            user_message=user_message,
+            currency=self._get_user_currency(user),
+            today=user_today(user),
         )
 
-        # 2) Validate minimum required fields
-        if not query_type or not metric or not time_range:
-            print("[QueryFlow] validation_failed -> query_unsupported")
-            reply_text = generate_query_response(
-                user_message,
-                {"event": "query_unsupported"}
-            )
-
-            ChatLogs.objects.create(
-                user=user,
-                user_prompt=user_message,
-                ai_response=reply_text,
-            )
-
-            return Response({"reply": reply_text})
-
-        # 3) Resolve time range
-        start_date, end_date = self.resolve_time_range(time_range)
-        print("[QueryFlow] step=3 time_range_resolved:", start_date, end_date)
-
-        # 4) Base queryset (user + date filter)
-        qs = Records.objects.filter(user=user)
-        print("[QueryFlow] step=4 base_count:", qs.count())
-
-        if start_date and end_date:
-            qs = qs.filter(spent_at__range=(start_date, end_date))
-            print("[QueryFlow] step=4 after_date_filter_count:", qs.count())
-
-        # 5) Apply semantic filtering if present
-        if semantic:
-            try:
-                resolved_concept = resolve_semantic(user, semantic)
-                print("[QueryFlow] step=5 resolved_semantic:", resolved_concept.semantic_id)
-
-                scope = classify_query_scope(user_message, resolved_concept.semantic_id)
-                print("[QueryFlow] step=5 scope:", scope)
-
-                if scope == "specific":
-                    qs = qs.filter(semantic_concept=resolved_concept)
-                    print("[QueryFlow] step=5 specific_filter_count:", qs.count())
-
-                elif scope == "broad":
-                    expanded_ids = expand_semantic_scope(
-                        resolved_concept.semantic_id
-                    )
-                    print("[QueryFlow] step=5 expanded_ids:", expanded_ids)
-
-                    qs = qs.filter(
-                        semantic_concept__semantic_id__in=expanded_ids
-                    )
-                    print("[QueryFlow] step=5 broad_filter_count:", qs.count())
-
-            except Exception as exc:
-                print("[QueryFlow] step=5 semantic_filter_failed:", str(exc))
-                reply_text = generate_query_response(
-                    user_message,
-                    {"event": "query_unsupported"}
-                )
-
-                ChatLogs.objects.create(
-                    user=user,
-                    user_prompt=user_message,
-                    ai_response=reply_text,
-                )
-
-                return Response({"reply": reply_text})
-
-        # 6) Execute query logic
-        if query_type == "aggregate" and metric == "total_spent":
-            total = qs.aggregate(total=Sum("amount"))["total"] or 0
-            print("[QueryFlow] step=6 branch=aggregate total:", total)
-
-            event_data = {
-                "event": "query_result",
-                "query_type": "aggregate",
-                "metric": "total_spent",
-                "amount": float(total),
-                "currency": "INR",
-                "semantic_concept": semantic,
-                "time_range": time_range,
-            }
-
-        elif query_type == "list":
-            records = qs.order_by("-spent_at")
-            print("[QueryFlow] step=6 branch=list count:", records.count())
-
-            event_data = {
-                "event": "query_result",
-                "query_type": "list",
-                "records": [
-                    {
-                        "item": r.raw_label,
-                        "amount": float(r.amount),
-                        "spent_at": r.spent_at.isoformat(),
-                        "semantic_concept": r.semantic_concept.semantic_id,
-                    }
-                    for r in records
-                ],
-                "semantic_concept": semantic,
-                "time_range": time_range,
-            }
-
-        elif query_type == "boolean" and metric == "spent_any":
-            exists = qs.exists()
-            print("[QueryFlow] step=6 branch=boolean exists:", exists)
-
-            event_data = {
-                "event": "query_result",
-                "query_type": "boolean",
-                "metric": "spent_any",
-                "result": exists,
-                "semantic_concept": semantic,
-                "time_range": time_range,
-            }
-
-        else:
-            event_data = {"event": "query_unsupported"}
-            print("[QueryFlow] step=6 branch=unsupported")
-
-        print("[QueryFlow] step=6 event_data:", event_data)
-
-        # 7) Generate natural language reply
-        reply_text = generate_query_response(user_message, event_data)
-
-        # 8) Save ChatLog
         ChatLogs.objects.create(
             user=user,
             user_prompt=user_message,
             ai_response=reply_text,
         )
-
-        # 9) Return response
-        print("[QueryFlow] step=9 reply:", reply_text)
         return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
     def handle_chitchat(self, user, user_message): 

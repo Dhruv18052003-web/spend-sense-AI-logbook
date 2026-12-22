@@ -1,7 +1,8 @@
+import logging
 import json
-from openai import OpenAI
+from chat.llm import MODEL, client
 
-client = OpenAI()
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
 You are an intent classification engine for a household money assistant.
@@ -60,10 +61,10 @@ def classify_intent(user_message: str) -> dict:
     }
     """
 
-    print("[IntentClassifier] user_message:", user_message)
+    logger.debug("user_message: %s", user_message)
 
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message}
@@ -72,25 +73,25 @@ def classify_intent(user_message: str) -> dict:
     )
 
     raw_output = response.choices[0].message.content.strip()
-    print("[IntentClassifier] raw_output:", raw_output)
+    logger.debug("raw_output: %s", raw_output)
 
     try:
         parsed = json.loads(raw_output)
     except json.JSONDecodeError:
-        print("[IntentClassifier] parse_failed -> fallback query_analysis")
+        logger.warning("parse_failed -> fallback query_analysis")
         # Fallback: if model breaks JSON, treat as query
         return {"intent": "query_analysis"}
 
     intent = str(parsed.get("intent", "")).strip().lower()
 
     if intent not in ALLOWED_INTENTS:
-        print("[IntentClassifier] invalid_intent -> fallback query_analysis:", intent)
+        logger.warning("invalid_intent -> fallback query_analysis: %s", intent)
         # Safety fallback
         return {"intent": "query_analysis"}
 
     if intent == "greeting":
         intent = "greetings"
 
-    print("[IntentClassifier] final_intent:", intent)
+    logger.info("final_intent: %s", intent)
     return {"intent": intent}
 

@@ -1,7 +1,6 @@
 import json 
-from openai import OpenAI
+from chat.llm import MODEL, client
 
-client = OpenAI()
 
 SYSTEM_PROMPT = """
     You are an add-money extraction engine for a personal finance app.
@@ -37,7 +36,7 @@ def add_money_extractor(user_message: str) -> dict:
     """
 
     response = client.chat.completions.create(
-        model = "gpt-5-mini",
+        model=MODEL,
 
         messages = [
             {

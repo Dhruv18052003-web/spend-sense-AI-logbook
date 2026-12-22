@@ -1,7 +1,6 @@
 import json
-from openai import OpenAI
+from chat.llm import MODEL, client
 
-client = OpenAI()
 
 SYSTEM_PROMPT = """
 You are a greeting response generator for a personal expense tracking app.
@@ -27,7 +26,7 @@ Output:
 
 def generate_greeting_response(user_message: str) -> str:
     response = client.chat.completions.create(
-        model="gpt-5-mini",
+        model=MODEL,
         messages=[
             {
                 "role": "system",
