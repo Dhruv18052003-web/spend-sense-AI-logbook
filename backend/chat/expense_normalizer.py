@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-def normalize_expense(extracted: dict) -> dict:
+def normalize_expense(extracted: dict, today: date | None = None) -> dict:
     """
     Fixes and normalizes extracted expense data.
 
@@ -18,7 +18,7 @@ def normalize_expense(extracted: dict) -> dict:
 
     #THIS IS THE FIX YOU KEPT ASKING FOR
     if extracted["spent_at"] is None:
-        spent_at = date.today()
+        spent_at = (today or date.today())
     else:
         # convert YYYY-MM-DD string to date object; a malformed date from
         # the LLM falls back to today instead of failing the request
@@ -27,7 +27,7 @@ def normalize_expense(extracted: dict) -> dict:
                 extracted["spent_at"], "%Y-%m-%d"
             ).date()
         except (TypeError, ValueError):
-            spent_at = date.today()
+            spent_at = (today or date.today())
 
     return {
         "raw_label": extracted["raw_label"],

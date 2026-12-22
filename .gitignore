@@ -48,7 +48,6 @@ db.sqlite3
 *.sqlite3
 media/
 staticfiles/
-backend/spend_sense_project/settings.py
 
 # ------------------------------
 # Node / Frontend

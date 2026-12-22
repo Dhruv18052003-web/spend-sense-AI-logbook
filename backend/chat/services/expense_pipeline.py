@@ -3,6 +3,7 @@ from decimal import Decimal, InvalidOperation
 from chat.expense_extractor import extract_expense
 from chat.expense_normalizer import normalize_expense
 from chat.semantic_resolver import resolve_semantic
+from users.timezones import user_today
 
 
 def parse_positive_amount(value):
@@ -39,7 +40,8 @@ def process_expense_message(user, user_message: str):
     """
 
     #1 Extract raw expense info using LLM
-    extracted = extract_expense(user_message)
+    today = user_today(user)
+    extracted = extract_expense(user_message, today=today)
 
     #2 Validate: a missing/invalid label or amount is a normal user case, not an error
     label = extracted.get("raw_label")
@@ -56,7 +58,8 @@ def process_expense_message(user, user_message: str):
 
     #3 Normalize (fix NULL date)
     normalized = normalize_expense(
-        {**extracted, "raw_label": label, "amount": amount}
+        {**extracted, "raw_label": label, "amount": amount},
+        today=today,
     )
 
     #4 Resolve semantic concept (match or create)

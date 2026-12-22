@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from users.models import Wallet
+from users.timezones import user_today
 
 from chat.add_money_extractor import add_money_extractor
 from chat.intent_classifier import classify_intent
@@ -221,8 +222,8 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
-    def resolve_time_range(self, time_range: dict):
-        today = date.today()
+    def resolve_time_range(self, time_range: dict, today: date | None = None):
+        today = today or date.today()
 
         if not time_range:
             return None, None
@@ -272,7 +273,8 @@ class ChatView(APIView):
         logger.debug("query_flow start user_message: %s", user_message)
 
         # 1) Extract structured query info using LLM
-        query = extract_query(user_message)
+        today = user_today(user)
+        query = extract_query(user_message, today=today)
         logger.debug("extracted_query: %s", query)
 
         query_type = query.get("query_type")
@@ -307,7 +309,7 @@ class ChatView(APIView):
             return Response({"reply": reply_text})
 
         # 3) Resolve time range
-        start_date, end_date = self.resolve_time_range(time_range)
+        start_date, end_date = self.resolve_time_range(time_range, today=today)
         logger.debug("time_range_resolved: %s to %s", start_date, end_date)
 
         # 4) Base queryset (user + date filter)

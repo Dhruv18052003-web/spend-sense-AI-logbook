@@ -224,3 +224,30 @@ class LoggingTests(SimpleTestCase):
                 out = intent_classifier.classify_intent("hi")
         self.assertEqual(out, {"intent": "query_analysis"})
         self.assertIn("parse_failed", cm.output[0])
+
+
+class UserLocalDateTests(TestCase):
+    def test_resolve_time_range_uses_given_today(self):
+        from chat.views import ChatView
+
+        view = ChatView()
+        today = date(2025, 3, 1)
+        self.assertEqual(view.resolve_time_range({"type": "today"}, today=today), (today, today))
+        self.assertEqual(
+            view.resolve_time_range({"type": "last_month"}, today=today),
+            (date(2025, 2, 1), date(2025, 2, 28)),
+        )
+
+    @patch(f"{PIPELINE}.resolve_semantic")
+    @patch(f"{PIPELINE}.extract_expense")
+    def test_pipeline_passes_user_local_today(self, extract, resolve):
+        from users.models import UserProfile
+
+        user = User.objects.create_user("u", password="pw12345678")
+        UserProfile.objects.create(user=user, currency="EUR", timezone="Pacific/Kiritimati")
+        resolve.return_value = semanticConcept.objects.create(semantic_id="t_x", description="d")
+        extract.return_value = {"raw_label": "tea", "amount": 5, "spent_at": None}
+        with patch(f"{PIPELINE}.user_today", return_value=date(2030, 1, 2)):
+            result = process_expense_message(user, "tea 5")
+        self.assertEqual(extract.call_args.kwargs["today"], date(2030, 1, 2))
+        self.assertEqual(result["spent_at"], date(2030, 1, 2))

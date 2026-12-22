@@ -56,7 +56,7 @@ Output format:
 """
 
 
-def extract_query(user_message: str) -> dict:
+def extract_query(user_message: str, today: date | None = None) -> dict:
     """
     Extracts structured query intent from user message.
 
@@ -73,7 +73,7 @@ def extract_query(user_message: str) -> dict:
     """
 
     prompt = SYSTEM_PROMPT.format(
-        CURRENT_DATE=date.today().isoformat()
+        CURRENT_DATE=(today or date.today()).isoformat()
     )
 
     logger.debug("user_message: %s", user_message)

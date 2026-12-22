@@ -116,9 +116,7 @@ source venv/bin/activate
 pip install -r requirements.txt
 
 # Configure environment variables
-# Create a .env file in the backend directory:
-# OPENAI_API_KEY=your_openai_api_key
-# DATABASE_URL=postgres://user:password@localhost:5432/spend_sense
+cp .env.example .env   # then fill in OPENAI_API_KEY, DATABASE_URL and (if DEBUG=0) SECRET_KEY
 
 # Run migrations
 python manage.py migrate
@@ -132,11 +130,7 @@ python manage.py runserver
 
 ### Logging
 
-The backend uses Python's built-in `logging` module (no extra packages). In `settings.py` add:
-
-```python
-from .logging_config import LOGGING
-```
+The backend uses Python's built-in `logging` module (no extra packages), configured in `spend_sense_project/logging_config.py` and loaded by `settings.py`.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
