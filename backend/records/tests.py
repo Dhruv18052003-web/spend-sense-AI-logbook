@@ -178,3 +178,65 @@ class RecordDeleteTests(RecordApiTestCase):
         self.assertEqual(self.client.delete(f"{URL}{theirs.id}/").status_code, 404)
         self.assertTrue(Records.objects.filter(pk=theirs.pk).exists())
         self.assertEqual(self.balance(self.other), Decimal("500.00"))
+
+
+class ChatNoteTests(RecordApiTestCase):
+    def notes(self):
+        from chat.models import ChatLogs
+
+        return list(ChatLogs.objects.filter(user=self.user, user_prompt="").values_list("ai_response", flat=True))
+
+    def test_edit_adds_a_note_and_returns_it(self):
+        r = self.make(label="coffee", amount="50")
+        resp = self.client.patch(f"{URL}{r.id}/", {"amount": "100"}, format="json")
+        expected = 'Edited "coffee": amount EUR 50.00 → EUR 100.00. Balance: EUR 950.00.'
+        self.assertEqual(resp.data["note"], expected)
+        self.assertEqual(self.notes(), [expected])
+
+    def test_note_lists_every_changed_field(self):
+        r = self.make(label="coffee", amount="50")
+        resp = self.client.patch(f"{URL}{r.id}/", {"raw_label": "Latte", "semantic_concept": "t_transport"}, format="json")
+        self.assertIn('item "coffee" → "latte"', resp.data["note"])
+        self.assertIn("category t_food → t_transport", resp.data["note"])
+        self.assertNotIn("amount", resp.data["note"])
+
+    def test_no_note_when_nothing_changed(self):
+        from chat.models import ChatLogs
+
+        r = self.make(amount="50")
+        resp = self.client.patch(f"{URL}{r.id}/", {"amount": "50", "raw_label": "coffee"}, format="json")
+        self.assertIsNone(resp.data["note"])
+        self.assertEqual(self.client.patch(f"{URL}{r.id}/", {}, format="json").data["note"], None)
+        self.assertFalse(ChatLogs.objects.exists())
+
+    def test_failed_edit_adds_no_note(self):
+        from chat.models import ChatLogs
+
+        r = self.make()
+        self.client.patch(f"{URL}{r.id}/", {"amount": "-1"}, format="json")
+        self.assertFalse(ChatLogs.objects.exists())
+
+    def test_delete_adds_a_note(self):
+        r = self.make(label="coffee", amount="50")
+        resp = self.client.delete(f"{URL}{r.id}/")
+        expected = 'Deleted "coffee" (EUR 50.00). Balance: EUR 1050.00.'
+        self.assertEqual(resp.data["note"], expected)
+        self.assertEqual(self.notes(), [expected])
+
+    def test_notes_show_in_chat_history_without_an_empty_user_bubble(self):
+        from chat.models import ChatLogs
+
+        ChatLogs.objects.create(user=self.user, user_prompt="Coffee 50", ai_response="Noted: Coffee 50.")
+        r = self.make(amount="50")
+        self.client.patch(f"{URL}{r.id}/", {"amount": "100"}, format="json")
+        history = self.client.get("/api/chat/intent-test/").data["messages"]
+        self.assertEqual([m["role"] for m in history], ["user", "assistant", "assistant"])
+        self.assertTrue(history[-1]["content"].startswith('Edited "coffee"'))
+        self.assertTrue(all(m["content"] for m in history))
+
+    def test_other_users_do_not_see_my_notes(self):
+        r = self.make(amount="50")
+        self.client.patch(f"{URL}{r.id}/", {"amount": "100"}, format="json")
+        other = APIClient()
+        other.force_authenticate(self.other)
+        self.assertEqual(other.get("/api/chat/intent-test/").data["messages"], [])

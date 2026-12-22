@@ -9,7 +9,8 @@ class ChatLogs(models.Model):
         related_name='chat_logs'
     )
 
-    user_prompt = models.TextField()
+    # Blank for notes the app adds on its own (e.g. after an expense is edited).
+    user_prompt = models.TextField(blank=True)
     ai_response = models.TextField()
 
     created_at = models.DateTimeField(auto_now_add=True)

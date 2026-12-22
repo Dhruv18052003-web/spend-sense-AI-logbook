@@ -75,7 +75,7 @@ function EditForm({ record, categories, saving, error, onSave, onCancel }) {
   );
 }
 
-export default function ExpensesPanel({ isOpen, onClose, currency, onBalanceChange }) {
+export default function ExpensesPanel({ isOpen, onClose, currency, onBalanceChange, onNote }) {
   const [records, setRecords] = useState([]);
   const [count, setCount] = useState(0);
   const [categories, setCategories] = useState([]);
@@ -130,6 +130,7 @@ export default function ExpensesPanel({ isOpen, onClose, currency, onBalanceChan
       const data = await updateRecord(record.id, changes);
       setRecords((prev) => prev.map((r) => (r.id === record.id ? data.record : r)));
       onBalanceChange?.(data.remaining_balance, data.currency);
+      if (data.note) onNote?.(data.note);
       setEditingId(null);
     } catch (error) {
       setRowError(apiErrorMessage(error, "Could not save changes."));
@@ -146,6 +147,7 @@ export default function ExpensesPanel({ isOpen, onClose, currency, onBalanceChan
       setRecords((prev) => prev.filter((r) => r.id !== record.id));
       setCount((prev) => Math.max(0, prev - 1));
       onBalanceChange?.(data.remaining_balance, data.currency);
+      if (data.note) onNote?.(data.note);
       setConfirmingId(null);
     } catch (error) {
       setRowError(apiErrorMessage(error, "Could not delete the expense."));

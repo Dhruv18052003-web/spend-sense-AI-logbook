@@ -49,7 +49,8 @@ class ChatView(APIView):
 
         messages = []
         for log in logs:
-            messages.append({"role": "user", "content": log.user_prompt})
+            if log.user_prompt:
+                messages.append({"role": "user", "content": log.user_prompt})
             messages.append({"role": "assistant", "content": log.ai_response})
 
         wallet, _ = Wallet.objects.get_or_create(user=user)

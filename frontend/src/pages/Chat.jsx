@@ -36,6 +36,11 @@ export default function Chat() {
     }
   }, []);
 
+  // A line the app writes itself after an expense is edited or deleted.
+  const handleNote = useCallback((note) => {
+    setMessages((prev) => [...prev, { role: "assistant", content: note }]);
+  }, []);
+
   const hasAuthToken = useMemo(
     () => Boolean(localStorage.getItem("accessToken")),
     []
@@ -208,6 +213,7 @@ export default function Chat() {
         onClose={() => setShowExpenses(false)}
         currency={currency}
         onBalanceChange={handleBalanceChange}
+        onNote={handleNote}
       />
     </div>
   );

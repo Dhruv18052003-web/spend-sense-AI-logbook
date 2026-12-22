@@ -17,7 +17,7 @@ The skill is a lightweight, single-user version of the same idea. It logs expens
 ## Features
 
 - **Chat-based expense logging** — Type "Chips 50" or "Auto 120" and the AI logs it automatically
-- **Edit and delete expenses** — the Expenses button opens a list where you can change or remove an entry; the wallet balance is corrected automatically
+- **Edit and delete expenses** — the Expenses button opens a list where you can change or remove an entry; the wallet balance is corrected automatically and a note is added to the chat
 - **Follow-up questions** — "Bought coffee" asks "How much?", and a reply of "50" completes it (kept for 10 minutes)
 - **Income tracking** — "Salary aayi 25000" adds money to your wallet
 - **Natural language queries** — "Last month food ka kharcha?" returns aggregated spending data
