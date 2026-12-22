@@ -1,7 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
 from chat.expense_extractor import extract_expense
-from chat.expense_normalizer import normalize_expense
+from chat.expense_normalizer import normalize_expense, parse_spent_at
 from chat.semantic_resolver import resolve_semantic
 from users.timezones import user_today
 
@@ -52,7 +52,7 @@ def process_expense_message(user, user_message: str):
         return {
             "raw_label": label or None,
             "amount": amount,
-            "spent_at": None,
+            "spent_at": parse_spent_at(extracted.get("spent_at")),
             "semantic_concept": None,
         }
 

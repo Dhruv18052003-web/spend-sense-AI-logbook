@@ -1,5 +1,15 @@
 from datetime import date, datetime
 
+def parse_spent_at(value):
+    """YYYY-MM-DD string -> date, or None if missing/malformed."""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
 def normalize_expense(extracted: dict, today: date | None = None) -> dict:
     """
     Fixes and normalizes extracted expense data.

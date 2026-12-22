@@ -446,3 +446,182 @@ class ResponseGeneratorPromptTests(SimpleTestCase):
             with self.subTest(event=event):
                 prompt = self.system_prompt_used({"event": event})
                 self.assertIn("Affirm the user", prompt)
+
+
+class BareReplyParsingTests(SimpleTestCase):
+    def test_bare_amounts(self):
+        from chat.services.pending import parse_bare_amount
+
+        good = {"50": "50.00", "50.5": "50.50", "1,250": "1250.00", "₹50": "50.00", "Rs 50": "50.00",
+                "Rs. 50": "50.00", "INR 50": "50.00", "50 rs": "50.00", "50 rupees": "50.00",
+                "50/-": "50.00", " 75 ": "75.00", "$12": "12.00"}
+        for text, expected in good.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse_bare_amount(text), Decimal(expected))
+
+    def test_not_bare_amounts(self):
+        from chat.services.pending import parse_bare_amount
+
+        for text in ("coffee 50", "50 coffee", "0", "-5", "", "abc", "50 and 60", "hello", None):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_bare_amount(text))
+
+    def test_item_candidates(self):
+        from chat.services.pending import parse_item_candidate
+
+        self.assertEqual(parse_item_candidate("Coffee"), "coffee")
+        self.assertEqual(parse_item_candidate("auto rickshaw"), "auto rickshaw")
+        for text in ("coffee 50", "how much was it?", "", "a b c d e f", "x" * 80, None,
+                     "hi", "Thanks!", "cancel", "nahi", "Never mind"):
+            with self.subTest(text=text):
+                self.assertIsNone(parse_item_candidate(text))
+
+
+class FollowUpTests(TestCase):
+    """'Bought coffee' -> 'How much?' -> '50' completes the entry."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user("u", password="pw12345678")
+        self.other = User.objects.create_user("o", password="pw12345678")
+        for u in (self.user, self.other):
+            Wallet.objects.create(user=u, balance=Decimal("1000.00"))
+        self.concept = semanticConcept.objects.create(semantic_id="t_beverages", description="d")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def say(self, message, intent, extracted=None, client=None, gen_return="reply"):
+        """Send one chat message with the AI layer stubbed."""
+        with patch(f"{VIEWS}.classify_intent", return_value={"intent": intent}) as classify, \
+             patch(f"{PIPELINE}.extract_expense", return_value=extracted), \
+             patch(f"{PIPELINE}.resolve_semantic", return_value=self.concept), \
+             patch(f"{VIEWS}.resolve_semantic", return_value=self.concept), \
+             patch(f"{VIEWS}.add_money_extractor", return_value={"amount": None}), \
+             patch(f"{VIEWS}.generate_chitchat_response", return_value="chitchat"), \
+             patch(f"{VIEWS}.generate_greeting_response", return_value="greeting"), \
+             patch(f"{VIEWS}.generate_log_expense_response", return_value=gen_return) as gen:
+            resp = (client or self.client).post("/api/chat/intent-test/", {"message": message}, format="json")
+        return resp, classify, gen
+
+    def balance(self, user=None):
+        return Wallet.objects.get(user=user or self.user).balance
+
+    def start_coffee(self, spent_at=None):
+        return self.say("Bought coffee", "log_expense",
+                        {"raw_label": "coffee", "amount": None, "spent_at": spent_at})
+
+    def test_missing_amount_is_remembered_then_completed_by_bare_number(self):
+        from chat.models import PendingEntry
+
+        resp, _, _ = self.start_coffee()
+        self.assertEqual(resp.status_code, 200)
+        entry = PendingEntry.objects.get(user=self.user)
+        self.assertEqual((entry.kind, entry.raw_label, entry.amount), ("expense", "coffee", None))
+
+        resp, classify, gen = self.say("50", "chitchat")
+        self.assertEqual(resp.status_code, 200)
+        classify.assert_not_called()  # a bare amount needs no AI intent call
+        self.assertEqual(resp.data["remaining_balance"], "950.00")
+        rec = Records.objects.get()
+        self.assertEqual((rec.raw_label, rec.amount), ("coffee", Decimal("50.00")))
+        self.assertEqual(gen.call_args.args[0], "Bought coffee")  # language of the original message
+        self.assertFalse(PendingEntry.objects.exists())
+        self.assertEqual(ChatLogs.objects.filter(user_prompt="50").count(), 1)
+
+    def test_date_from_first_message_is_kept(self):
+        self.start_coffee(spent_at="2025-06-14")
+        self.say("₹80", "chitchat")
+        self.assertEqual(Records.objects.get().spent_at, date(2025, 6, 14))
+
+    def test_missing_item_is_completed_by_item_word(self):
+        from chat.models import PendingEntry
+
+        self.say("spent 50 rupees", "log_expense", {"raw_label": None, "amount": 50, "spent_at": None})
+        self.assertEqual(PendingEntry.objects.get().amount, Decimal("50.00"))
+        resp, classify, _ = self.say("Tea", "chitchat")  # even a word the classifier calls chitchat
+        self.assertEqual(resp.status_code, 200)
+        classify.assert_not_called()
+        rec = Records.objects.get()
+        self.assertEqual((rec.raw_label, rec.amount), ("tea", Decimal("50.00")))
+
+    def test_item_reply_that_is_not_an_expense_is_not_used(self):
+        from chat.models import PendingEntry
+
+        self.say("spent 50 rupees", "log_expense", {"raw_label": None, "amount": 50, "spent_at": None})
+        resp, _, _ = self.say("thanks", "chitchat")
+        self.assertEqual(resp.data, {"reply": "chitchat"})
+        self.assertEqual(Records.objects.count(), 0)
+        self.assertFalse(PendingEntry.objects.exists())
+
+    def test_unrelated_message_clears_pending(self):
+        from chat.models import PendingEntry
+
+        self.start_coffee()
+        resp, _, _ = self.say("hi", "greetings")
+        self.assertEqual(resp.data, {"reply": "greeting"})
+        self.assertFalse(PendingEntry.objects.exists())
+        self.say("50", "chitchat")  # now just a stray number
+        self.assertEqual(Records.objects.count(), 0)
+
+    def test_both_missing_remembers_nothing(self):
+        from chat.models import PendingEntry
+
+        self.say("bought something", "log_expense", {"raw_label": None, "amount": None, "spent_at": None})
+        self.assertFalse(PendingEntry.objects.exists())
+
+    def test_expired_pending_is_ignored(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from chat.models import PendingEntry
+
+        self.start_coffee()
+        PendingEntry.objects.update(updated_at=timezone.now() - timedelta(minutes=11))
+        resp, classify, _ = self.say("50", "chitchat")
+        classify.assert_called_once()
+        self.assertEqual(Records.objects.count(), 0)
+        self.assertFalse(PendingEntry.objects.exists())
+
+    def test_pending_belongs_to_one_user(self):
+        from chat.models import PendingEntry
+
+        self.start_coffee()
+        other = APIClient()
+        other.force_authenticate(self.other)
+        resp, classify, _ = self.say("50", "chitchat", client=other)
+        classify.assert_called_once()
+        self.assertEqual(Records.objects.count(), 0)
+        self.assertTrue(PendingEntry.objects.filter(user=self.user).exists())
+        self.assertEqual(self.balance(self.other), Decimal("1000.00"))
+
+    def test_new_incomplete_message_replaces_old_pending(self):
+        from chat.models import PendingEntry
+
+        self.start_coffee()
+        self.say("Bought tea", "log_expense", {"raw_label": "tea", "amount": None, "spent_at": None})
+        self.assertEqual(PendingEntry.objects.get().raw_label, "tea")
+
+    def test_income_followup(self):
+        from chat.models import PendingEntry
+
+        self.say("Salary aayi", "add_money")
+        self.assertEqual(PendingEntry.objects.get().kind, "income")
+        resp, classify, gen = self.say("25,000", "chitchat")
+        classify.assert_not_called()
+        self.assertEqual(resp.data["remaining_balance"], "26000.00")
+        self.assertEqual(gen.call_args.args[0], "Salary aayi")
+        self.assertFalse(PendingEntry.objects.exists())
+
+    def test_ai_failure_while_completing_keeps_pending_for_retry(self):
+        from chat.models import PendingEntry
+
+        self.start_coffee()
+        with patch(f"{VIEWS}.resolve_semantic", side_effect=OpenAIFailureTests.api_error()):
+            resp = self.client.post("/api/chat/intent-test/", {"message": "50"}, format="json")
+        self.assertEqual(resp.status_code, 503)
+        self.assertTrue(PendingEntry.objects.exists())
+        self.assertEqual(Records.objects.count(), 0)
+        self.assertEqual(self.balance(), Decimal("1000.00"))
+        resp, _, _ = self.say("50", "chitchat")  # retry works
+        self.assertEqual(resp.data["remaining_balance"], "950.00")

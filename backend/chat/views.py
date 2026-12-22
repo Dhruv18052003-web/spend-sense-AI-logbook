@@ -13,8 +13,10 @@ from users.timezones import user_today
 
 from chat.add_money_extractor import add_money_extractor
 from chat.intent_classifier import classify_intent
-from chat.models import ChatLogs
+from chat.models import ChatLogs, PendingEntry
 from chat.response_generator import generate_log_expense_response
+from chat.semantic_resolver import resolve_semantic
+from chat.services import pending
 from chat.services.query_pipeline import answer_query
 from chat.services.expense_pipeline import parse_positive_amount, process_expense_message
 from chat.chitchat_response import generate_chitchat_response
@@ -82,6 +84,14 @@ class ChatView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        active = pending.get_active(user)
+        if active is not None:
+            response = self._complete_pending(user, user_message, active)
+            if response is not None:
+                return response
+            # Unrelated message: forget the old question and handle this normally.
+            pending.clear(user)
+
         intent_result = classify_intent(user_message)
         intent = intent_result.get("intent")
         # Message text is deliberately not logged at INFO (privacy); see DEBUG logs.
@@ -137,6 +147,17 @@ class ChatView(APIView):
             missing_fields.append("amount")
 
         if missing_fields:
+            # Remember a half-finished entry (item OR amount known) so a short
+            # reply like "50" can complete it.
+            if len(missing_fields) == 1:
+                pending.remember(
+                    user,
+                    PendingEntry.KIND_EXPENSE,
+                    source_message=user_message,
+                    raw_label=result.get("raw_label") or "",
+                    amount=result.get("amount"),
+                    spent_at=result.get("spent_at"),
+                )
             event_data = {
                 "event": "log_expense_incomplete",
                 "missing_fields": missing_fields,
@@ -149,36 +170,49 @@ class ChatView(APIView):
             )
             return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
+        return self._record_expense(
+            user,
+            user_message=user_message,
+            source_message=user_message,
+            label=result["raw_label"],
+            amount=result["amount"],
+            spent_at=result["spent_at"],
+            concept=result["semantic_concept"],
+        )
+
+    def _record_expense(self, user, user_message, source_message, label, amount, spent_at, concept):
+        """Save an expense, update the wallet, reply. Shared by direct and follow-up entries."""
         # DB writes only inside the transaction. The row lock on the wallet
         # prevents lost updates; the LLM call happens after commit so the
         # lock is never held during a network request.
         with transaction.atomic():
             Records.objects.create(
                 user=user,
-                raw_label=result["raw_label"],
-                semantic_concept=result["semantic_concept"],
-                amount=result["amount"],
-                spent_at=result["spent_at"],
+                raw_label=label,
+                semantic_concept=concept,
+                amount=amount,
+                spent_at=spent_at,
             )
 
             wallet = self._locked_wallet(user)
-            wallet.balance -= result["amount"]
+            wallet.balance -= amount
             wallet.save()
+            pending.clear(user)
 
         currency_code = self._get_user_currency(user)
 
         event_data = {
             "event": "log_expense",
-            "item": result["raw_label"],
-            "amount": str(result["amount"]),
+            "item": label,
+            "amount": str(amount),
             "currency": currency_code,
-            "spent_at": result["spent_at"].isoformat(),
+            "spent_at": spent_at.isoformat(),
         }
 
         reply_text = self._safe_reply(
             generate_log_expense_response,
-            f"Noted: {result['raw_label']} {result['amount']} {currency_code}.",
-            user_message,
+            f"Noted: {label} {amount} {currency_code}.",
+            source_message,
             event_data,
         )
 
@@ -197,13 +231,46 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    def _complete_pending(self, user, user_message, entry):
+        """
+        Try to use this message as the answer to the app's last question.
+        Returns a Response if it did, or None if the message is something else.
+        """
+        if entry.kind == PendingEntry.KIND_INCOME:
+            amount = pending.parse_bare_amount(user_message)
+            if amount is None:
+                return None
+            return self._apply_income(user, user_message, entry.source_message, amount)
+
+        # Expense
+        if entry.amount is None:  # the amount was missing
+            amount = pending.parse_bare_amount(user_message)
+            if amount is None:
+                return None
+            label = entry.raw_label
+        else:  # the item was missing
+            candidate = pending.parse_item_candidate(user_message)
+            if candidate is None:
+                return None
+            amount, label = entry.amount, candidate
+
+        concept = resolve_semantic(user, label)
+        return self._record_expense(
+            user,
+            user_message=user_message,
+            source_message=entry.source_message,
+            label=label,
+            amount=amount,
+            spent_at=entry.spent_at or user_today(user),
+            concept=concept,
+        )
+
     def handle_add_money(self, user, user_message):
         extracted = add_money_extractor(user_message)
-        amount = extracted.get("amount")
-
-        amount = parse_positive_amount(amount)
+        amount = parse_positive_amount(extracted.get("amount"))
 
         if amount is None:
+            pending.remember(user, PendingEntry.KIND_INCOME, source_message=user_message)
             event_data = {
                 "event": "add_money_incomplete",
                 "missing_fields": ["amount"],
@@ -218,10 +285,15 @@ class ChatView(APIView):
 
             return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
+        return self._apply_income(user, user_message, user_message, amount)
+
+    def _apply_income(self, user, user_message, source_message, amount):
+        """Add money to the wallet and reply. Shared by direct and follow-up entries."""
         with transaction.atomic():
             wallet = self._locked_wallet(user)
             wallet.balance += amount
             wallet.save()
+            pending.clear(user)
 
         currency_code = self._get_user_currency(user)
 
@@ -235,7 +307,7 @@ class ChatView(APIView):
         reply_text = self._safe_reply(
             generate_log_expense_response,
             f"Added {amount} {currency_code}. Balance: {wallet.balance}.",
-            user_message,
+            source_message,
             event_data,
         )
 

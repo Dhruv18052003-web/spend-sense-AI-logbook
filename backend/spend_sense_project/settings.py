@@ -48,6 +48,10 @@ if not os.environ.get("OPENAI_API_KEY") and not env_bool("ALLOW_MISSING_OPENAI_K
     )
 
 
+# How long the app waits for the answer to a follow-up question such as
+# "How much did the coffee cost?" before forgetting it.
+PENDING_ENTRY_TTL_MINUTES = int(os.environ.get("PENDING_ENTRY_TTL_MINUTES", "10"))
+
 # Model used by every AI step. Models get retired, so keep this configurable.
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-6.1-terra")
 OPENAI_TIMEOUT_SECONDS = float(os.environ.get("OPENAI_TIMEOUT_SECONDS", "20"))

@@ -17,6 +17,7 @@ The skill is a lightweight, single-user version of the same idea. It logs expens
 ## Features
 
 - **Chat-based expense logging** — Type "Chips 50" or "Auto 120" and the AI logs it automatically
+- **Follow-up questions** — "Bought coffee" asks "How much?", and a reply of "50" completes it (kept for 10 minutes)
 - **Income tracking** — "Salary aayi 25000" adds money to your wallet
 - **Natural language queries** — "Last month food ka kharcha?" returns aggregated spending data
 - **Multi-agent AI pipeline** — Intent classification, semantic resolution, query scoping, and response generation
