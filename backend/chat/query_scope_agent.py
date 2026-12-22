@@ -1,9 +1,8 @@
 import logging
 import json
-from openai import OpenAI
+from chat.llm import client
 
 logger = logging.getLogger(__name__)
-client = OpenAI()
 
 def classify_query_scope(user_message: str, semantic_concept: str) -> str:
     """

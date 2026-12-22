@@ -2,13 +2,12 @@ import logging
 import re
 from semantic.models import semanticConcept
 import json 
-from openai import OpenAI
+from chat.llm import client
 
 logger = logging.getLogger(__name__)
 
 MISC_SEMANTIC_ID = "miscellaneous"
 SEMANTIC_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,99}$")
-client = OpenAI()
 
 SYSTEM_PROMPT = """
 You are a semantic classification engine for a household expense system.

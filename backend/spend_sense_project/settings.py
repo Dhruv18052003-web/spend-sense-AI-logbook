@@ -48,6 +48,10 @@ if not os.environ.get("OPENAI_API_KEY") and not env_bool("ALLOW_MISSING_OPENAI_K
     )
 
 
+OPENAI_TIMEOUT_SECONDS = float(os.environ.get("OPENAI_TIMEOUT_SECONDS", "20"))
+OPENAI_MAX_RETRIES = int(os.environ.get("OPENAI_MAX_RETRIES", "2"))
+
+
 # --- Apps -------------------------------------------------------------------
 
 INSTALLED_APPS = [

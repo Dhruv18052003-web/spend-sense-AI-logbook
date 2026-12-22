@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from django.db import transaction
 from django.db.models import Sum
 from records.models import Records
+from openai import OpenAIError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -64,6 +65,17 @@ class ChatView(APIView):
         )
 
     def post(self, request):
+        try:
+            return self._dispatch(request)
+        except OpenAIError:
+            # Raised before anything is saved (replies after a save are handled separately).
+            logger.exception("openai_unavailable user_id=%s", request.user.pk)
+            return Response(
+                {"error": "The AI service is temporarily unavailable. Please try again in a moment."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+    def _dispatch(self, request):
         user = request.user
         user_message = request.data.get("message")
 
@@ -93,6 +105,19 @@ class ChatView(APIView):
             {"reply": "Sorry, I could not understand that."},
             status=status.HTTP_200_OK,
         )
+
+    @staticmethod
+    def _safe_reply(generate, fallback, *args):
+        """
+        Used for replies generated AFTER data was saved. If the AI is down the
+        user still gets a plain confirmation, so they do not retry and
+        double-log the same expense.
+        """
+        try:
+            return generate(*args)
+        except OpenAIError:
+            logger.exception("reply_generation_failed -> using fallback text")
+            return fallback
 
     def _locked_wallet(self, user):
         """Fetch the user's wallet with a row lock. Call inside transaction.atomic()."""
@@ -153,7 +178,12 @@ class ChatView(APIView):
             "spent_at": result["spent_at"].isoformat(),
         }
 
-        reply_text = generate_log_expense_response(user_message, event_data)
+        reply_text = self._safe_reply(
+            generate_log_expense_response,
+            f"Noted: {result['raw_label']} {result['amount']} {currency_code}.",
+            user_message,
+            event_data,
+        )
 
         ChatLogs.objects.create(
             user=user,
@@ -205,7 +235,12 @@ class ChatView(APIView):
             "remaining_balance": str(wallet.balance),
         }
 
-        reply_text = generate_log_expense_response(user_message, event_data)
+        reply_text = self._safe_reply(
+            generate_log_expense_response,
+            f"Added {amount} {currency_code}. Balance: {wallet.balance}.",
+            user_message,
+            event_data,
+        )
 
         ChatLogs.objects.create(
             user=user,

@@ -251,3 +251,57 @@ class UserLocalDateTests(TestCase):
             result = process_expense_message(user, "tea 5")
         self.assertEqual(extract.call_args.kwargs["today"], date(2030, 1, 2))
         self.assertEqual(result["spent_at"], date(2030, 1, 2))
+
+
+class OpenAIFailureTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("u", password="pw12345678")
+        Wallet.objects.create(user=self.user, balance=Decimal("1000.00"))
+        self.concept = semanticConcept.objects.create(semantic_id="t_beverages", description="d")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    @staticmethod
+    def api_error():
+        import httpx
+        from openai import APIConnectionError
+
+        return APIConnectionError(request=httpx.Request("POST", "http://example.test"))
+
+    def post(self, message="x"):
+        return self.client.post("/api/chat/intent-test/", {"message": message}, format="json")
+
+    def test_shared_client_has_timeout_and_retries(self):
+        from django.conf import settings
+
+        from chat.llm import client
+
+        self.assertEqual(client.timeout, settings.OPENAI_TIMEOUT_SECONDS)
+        self.assertEqual(client.max_retries, settings.OPENAI_MAX_RETRIES)
+
+    def test_ai_down_before_any_write_returns_503(self):
+        with patch(f"{VIEWS}.classify_intent", side_effect=self.api_error()):
+            resp = self.post("chai 20")
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("temporarily unavailable", resp.data["error"])
+
+    @patch(f"{PIPELINE}.resolve_semantic")
+    @patch(f"{PIPELINE}.extract_expense")
+    @patch(f"{VIEWS}.classify_intent", return_value={"intent": "log_expense"})
+    def test_reply_failure_after_save_still_succeeds(self, _i, extract, resolve):
+        resolve.return_value = self.concept
+        extract.return_value = {"raw_label": "chai", "amount": 20, "spent_at": None}
+        with patch(f"{VIEWS}.generate_log_expense_response", side_effect=self.api_error()):
+            resp = self.post("chai 20")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["reply"], "Noted: chai 20.00 INR.")
+        self.assertEqual(Records.objects.count(), 1)
+        self.assertEqual(Wallet.objects.get(user=self.user).balance, Decimal("980.00"))
+
+    @patch(f"{VIEWS}.add_money_extractor", return_value={"amount": 500.0})
+    @patch(f"{VIEWS}.classify_intent", return_value={"intent": "add_money"})
+    def test_add_money_reply_failure_falls_back(self, _i, _e):
+        with patch(f"{VIEWS}.generate_log_expense_response", side_effect=self.api_error()):
+            resp = self.post("salary 500")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["reply"], "Added 500.00 INR. Balance: 1500.00.")

@@ -1,9 +1,8 @@
 import logging
 import json
-from openai import OpenAI
+from chat.llm import client
 
 logger = logging.getLogger(__name__)
-client = OpenAI()
 
 SYSTEM_PROMPT = """
 You are an intent classification engine for a household money assistant.

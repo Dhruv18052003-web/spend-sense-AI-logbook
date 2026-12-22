@@ -1,10 +1,9 @@
 import logging
 import json
 from datetime import date
-from openai import OpenAI
+from chat.llm import client
 
 logger = logging.getLogger(__name__)
-client = OpenAI()
 
 SYSTEM_PROMPT = """
 You are a query extraction engine for a personal finance app.

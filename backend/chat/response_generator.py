@@ -1,7 +1,6 @@
-from openai import OpenAI
+from chat.llm import client
 import json
 
-client = OpenAI()
 
 SYSTEM_PROMPT = """
 You are a response generator for a household expense tracking app.

@@ -1,7 +1,6 @@
 import json
-from openai import OpenAI
+from chat.llm import client
 
-client = OpenAI()
 
 SYSTEM_PROMPT = """
 You are a greeting response generator for a personal expense tracking app.

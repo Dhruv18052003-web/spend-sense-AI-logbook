@@ -1,7 +1,6 @@
 import json 
-from openai import OpenAI
+from chat.llm import client
 
-client = OpenAI()
 
 SYSTEM_PROMPT = """
     You are an add-money extraction engine for a personal finance app.

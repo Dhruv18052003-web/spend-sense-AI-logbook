@@ -1,11 +1,10 @@
 import logging
 import json
 
-from openai import OpenAI
+from chat.llm import client
 from semantic.models import semanticConcept as SemanticConcept
 
 logger = logging.getLogger(__name__)
-client = OpenAI()
 
 
 def expand_semantic_scope(base_semantic_id: str) -> list:

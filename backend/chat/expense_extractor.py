@@ -1,8 +1,7 @@
 import json
-from openai import OpenAI
+from chat.llm import client
 from datetime import date
 
-client = OpenAI()
 
 
 def _build_system_prompt(today: date) -> str:
