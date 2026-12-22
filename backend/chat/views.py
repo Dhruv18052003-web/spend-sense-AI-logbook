@@ -1,10 +1,8 @@
 import logging
-from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import Sum
-from records.models import Records
 from openai import OpenAIError
+from records.models import Records
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -15,15 +13,11 @@ from users.timezones import user_today
 from chat.add_money_extractor import add_money_extractor
 from chat.intent_classifier import classify_intent
 from chat.models import ChatLogs
-from chat.query_extractor import extract_query
-from chat.query_response_generator import generate_query_response
 from chat.response_generator import generate_log_expense_response
-from chat.semantic_resolver import resolve_semantic
+from chat.services.query_pipeline import answer_query
 from chat.services.expense_pipeline import parse_positive_amount, process_expense_message
 from chat.chitchat_response import generate_chitchat_response
 from chat.gretting_response import generate_greeting_response
-from chat.query_scope_agent import classify_query_scope
-from chat.semantic_expansion_agent import expand_semantic_scope
 
 logger = logging.getLogger(__name__)
 
@@ -257,204 +251,19 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
-    def resolve_time_range(self, time_range: dict, today: date | None = None):
-        today = today or date.today()
-
-        if not time_range:
-            return None, None
-
-        range_type = time_range.get("type")
-        value = time_range.get("value")
-
-        if range_type == "today":
-            return today, today
-
-        if range_type == "yesterday":
-            y = today - timedelta(days=1)
-            return y, y
-
-        if range_type == "this_month":
-            start = today.replace(day=1)
-            return start, today
-
-        if range_type == "last_month":
-            first_this_month = today.replace(day=1)
-            last_month_end = first_this_month - timedelta(days=1)
-            last_month_start = last_month_end.replace(day=1)
-            return last_month_start, last_month_end
-
-        if range_type == "last_n_days" and value:
-            start = today - timedelta(days=value)
-            return start, today
-
-        return None, None
-    
-    def apply_semantic_filter(qs, user, user_message, semantic):
-        resolved_concept = resolve_semantic(user, semantic)
-        scope = classify_query_scope(user_message, semantic)
-
-        if scope == "specific":
-            return qs.filter(semantic_concept=resolved_concept)
-
-        expanded_ids = expand_semantic_scope(resolved_concept.semantic_id)
-
-        return qs.filter(
-            semantic_concept__semantic_id__in=expanded_ids
-        )
-
-
     def handle_query(self, user, user_message):
-
-        logger.debug("query_flow start user_message: %s", user_message)
-
-        # 1) Extract structured query info using LLM
-        today = user_today(user)
-        query = extract_query(user_message, today=today)
-        logger.debug("extracted_query: %s", query)
-
-        query_type = query.get("query_type")
-        metric = query.get("metric")
-        semantic = query.get("semantic_concept")
-        time_range = query.get("time_range")
-
-        logger.debug(
-            "extracted_fields: %s",
-            {
-                "query_type": query_type,
-                "metric": metric,
-                "semantic": semantic,
-                "time_range": time_range,
-            },
+        reply_text = answer_query(
+            user=user,
+            user_message=user_message,
+            currency=self._get_user_currency(user),
+            today=user_today(user),
         )
 
-        # 2) Validate minimum required fields
-        if not query_type or not metric or not time_range:
-            logger.warning("query validation failed (missing type/metric/time_range) -> query_unsupported")
-            reply_text = generate_query_response(
-                user_message,
-                {"event": "query_unsupported"}
-            )
-
-            ChatLogs.objects.create(
-                user=user,
-                user_prompt=user_message,
-                ai_response=reply_text,
-            )
-
-            return Response({"reply": reply_text})
-
-        # 3) Resolve time range
-        start_date, end_date = self.resolve_time_range(time_range, today=today)
-        logger.debug("time_range_resolved: %s to %s", start_date, end_date)
-
-        # 4) Base queryset (user + date filter)
-        qs = Records.objects.filter(user=user)
-
-        if start_date and end_date:
-            qs = qs.filter(spent_at__range=(start_date, end_date))
-
-        # 5) Apply semantic filtering if present
-        if semantic:
-            try:
-                resolved_concept = resolve_semantic(user, semantic)
-                logger.debug("resolved_semantic: %s", resolved_concept.semantic_id)
-
-                scope = classify_query_scope(user_message, resolved_concept.semantic_id)
-                logger.debug("query scope: %s", scope)
-
-                if scope == "specific":
-                    qs = qs.filter(semantic_concept=resolved_concept)
-
-                elif scope == "broad":
-                    expanded_ids = expand_semantic_scope(
-                        resolved_concept.semantic_id
-                    )
-                    logger.debug("expanded_ids: %s", expanded_ids)
-
-                    qs = qs.filter(
-                        semantic_concept__semantic_id__in=expanded_ids
-                    )
-
-            except Exception:
-                logger.exception("semantic filtering failed -> query_unsupported")
-                reply_text = generate_query_response(
-                    user_message,
-                    {"event": "query_unsupported"}
-                )
-
-                ChatLogs.objects.create(
-                    user=user,
-                    user_prompt=user_message,
-                    ai_response=reply_text,
-                )
-
-                return Response({"reply": reply_text})
-
-        # 6) Execute query logic
-        if query_type == "aggregate" and metric == "total_spent":
-            total = qs.aggregate(total=Sum("amount"))["total"] or 0
-            logger.debug("branch=aggregate total: %s", total)
-
-            event_data = {
-                "event": "query_result",
-                "query_type": "aggregate",
-                "metric": "total_spent",
-                "amount": float(total),
-                "currency": "INR",
-                "semantic_concept": semantic,
-                "time_range": time_range,
-            }
-
-        elif query_type == "list":
-            records = qs.order_by("-spent_at")
-
-            event_data = {
-                "event": "query_result",
-                "query_type": "list",
-                "records": [
-                    {
-                        "item": r.raw_label,
-                        "amount": float(r.amount),
-                        "spent_at": r.spent_at.isoformat(),
-                        "semantic_concept": r.semantic_concept.semantic_id,
-                    }
-                    for r in records
-                ],
-                "semantic_concept": semantic,
-                "time_range": time_range,
-            }
-
-        elif query_type == "boolean" and metric == "spent_any":
-            exists = qs.exists()
-            logger.debug("branch=boolean exists: %s", exists)
-
-            event_data = {
-                "event": "query_result",
-                "query_type": "boolean",
-                "metric": "spent_any",
-                "result": exists,
-                "semantic_concept": semantic,
-                "time_range": time_range,
-            }
-
-        else:
-            event_data = {"event": "query_unsupported"}
-            logger.warning("unsupported query_type/metric: %s/%s", query_type, metric)
-
-        logger.debug("event_data: %s", event_data)
-
-        # 7) Generate natural language reply
-        reply_text = generate_query_response(user_message, event_data)
-
-        # 8) Save ChatLog
         ChatLogs.objects.create(
             user=user,
             user_prompt=user_message,
             ai_response=reply_text,
         )
-
-        # 9) Return response
-        logger.debug("reply: %s", reply_text)
         return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
     def handle_chitchat(self, user, user_message): 

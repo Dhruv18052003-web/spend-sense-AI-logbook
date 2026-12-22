@@ -228,13 +228,12 @@ class LoggingTests(SimpleTestCase):
 
 class UserLocalDateTests(TestCase):
     def test_resolve_time_range_uses_given_today(self):
-        from chat.views import ChatView
+        from chat.services.query_pipeline import resolve_time_range
 
-        view = ChatView()
         today = date(2025, 3, 1)
-        self.assertEqual(view.resolve_time_range({"type": "today"}, today=today), (today, today))
+        self.assertEqual(resolve_time_range({"type": "today"}, today), (today, today))
         self.assertEqual(
-            view.resolve_time_range({"type": "last_month"}, today=today),
+            resolve_time_range({"type": "last_month"}, today),
             (date(2025, 2, 1), date(2025, 2, 28)),
         )
 
@@ -305,3 +304,117 @@ class OpenAIFailureTests(TestCase):
             resp = self.post("salary 500")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["reply"], "Added 500.00 INR. Balance: 1500.00.")
+
+
+class QueryPipelineTests(TestCase):
+    QP = "chat.services.query_pipeline"
+
+    def setUp(self):
+        self.user = User.objects.create_user("u", password="pw12345678")
+        self.today = date(2025, 6, 15)
+        self.snacks = semanticConcept.objects.create(semantic_id="t_food_snacks", description="d")
+        self.meals = semanticConcept.objects.create(semantic_id="t_food_meals", description="d")
+        self.taxi = semanticConcept.objects.create(semantic_id="t_taxi", description="d")
+        for label, concept, amount, day in [
+            ("chips", self.snacks, "50", date(2025, 6, 15)),
+            ("lunch", self.meals, "150", date(2025, 6, 15)),
+            ("cab", self.taxi, "300", date(2025, 6, 15)),
+            ("old", self.meals, "999", date(2025, 5, 1)),
+        ]:
+            Records.objects.create(user=self.user, raw_label=label, semantic_concept=concept,
+                                   amount=Decimal(amount), spent_at=day)
+
+    def run_query(self, query, ids=None, currency="EUR"):
+        from chat.services.query_pipeline import answer_query
+
+        with patch(f"{self.QP}.extract_query", return_value=query), \
+             patch(f"{self.QP}.select_semantic_ids", return_value=ids or []), \
+             patch(f"{self.QP}.generate_query_response", return_value="reply") as gen:
+            reply = answer_query(self.user, "q", currency, self.today)
+        return reply, gen.call_args.args[1]
+
+    def agg(self, **over):
+        q = {"query_type": "aggregate", "metric": "total_spent", "semantic_concept": None,
+             "time_range": {"type": "today", "value": None}}
+        q.update(over)
+        return q
+
+    def test_total_for_selected_categories_uses_user_currency(self):
+        _, event = self.run_query(self.agg(semantic_concept="food"), ids=["t_food_snacks", "t_food_meals"])
+        self.assertEqual(event["amount"], 200.0)
+        self.assertEqual(event["currency"], "EUR")
+
+    def test_no_category_means_all_spending_in_range(self):
+        _, event = self.run_query(self.agg())
+        self.assertEqual(event["amount"], 500.0)
+
+    def test_phrase_with_no_matching_category_gives_zero(self):
+        _, event = self.run_query(self.agg(semantic_concept="pets"), ids=[])
+        self.assertEqual(event["amount"], 0.0)
+
+    def test_other_users_data_is_never_included(self):
+        other = User.objects.create_user("o", password="pw12345678")
+        Records.objects.create(user=other, raw_label="x", semantic_concept=self.snacks,
+                               amount=Decimal("7777"), spent_at=self.today)
+        _, event = self.run_query(self.agg())
+        self.assertEqual(event["amount"], 500.0)
+
+    def test_list_is_capped_and_flags_truncation(self):
+        for i in range(60):
+            Records.objects.create(user=self.user, raw_label=f"r{i}", semantic_concept=self.taxi,
+                                   amount=Decimal("1"), spent_at=self.today)
+        _, event = self.run_query({"query_type": "list", "metric": "total_spent", "semantic_concept": None,
+                                   "time_range": {"type": "today", "value": None}})
+        self.assertEqual(len(event["records"]), 50)
+        self.assertEqual(event["total_count"], 63)
+        self.assertTrue(event["truncated"])
+
+    def test_boolean_query(self):
+        _, event = self.run_query({"query_type": "boolean", "metric": "spent_any", "semantic_concept": "taxi",
+                                   "time_range": {"type": "today", "value": None}}, ids=["t_taxi"])
+        self.assertTrue(event["result"])
+
+    def test_bad_last_n_days_is_unsupported_not_all_time(self):
+        for bad in (None, 0, -3, "7", 100000, True):
+            with self.subTest(bad=bad):
+                _, event = self.run_query(self.agg(time_range={"type": "last_n_days", "value": bad}))
+                self.assertEqual(event, {"event": "query_unsupported"})
+
+    def test_missing_fields_is_unsupported(self):
+        _, event = self.run_query({"query_type": None, "metric": None, "semantic_concept": None, "time_range": None})
+        self.assertEqual(event, {"event": "query_unsupported"})
+
+    def test_query_never_creates_categories(self):
+        before = semanticConcept.objects.count()
+        self.run_query(self.agg(semantic_concept="brand new thing"), ids=[])
+        self.assertEqual(semanticConcept.objects.count(), before)
+
+
+class SelectSemanticIdsTests(TestCase):
+    def select(self, llm_output, phrase="food"):
+        from types import SimpleNamespace
+
+        from chat import query_semantic_agent
+
+        fake = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=llm_output))])
+        with patch.object(query_semantic_agent.client.chat.completions, "create", return_value=fake):
+            return query_semantic_agent.select_semantic_ids("q", phrase)
+
+    def setUp(self):
+        for sid in ("t_food_snacks", "t_food_meals", "t_taxi"):
+            semanticConcept.objects.get_or_create(semantic_id=sid, defaults={"description": "d"})
+
+    def test_returns_only_existing_ids(self):
+        out = self.select('{"semantic_ids": ["t_food_snacks", "invented", 5]}')
+        self.assertEqual(out, ["t_food_snacks"])
+
+    def test_bad_json_falls_back_to_substring_match(self):
+        out = self.select("garbage")
+        self.assertTrue({"t_food_meals", "t_food_snacks"} <= set(out))
+        self.assertNotIn("t_taxi", out)
+
+    def test_wrong_shape_falls_back(self):
+        self.assertIn("t_taxi", self.select('{"semantic_ids": "t_taxi"}', phrase="taxi"))
+
+    def test_empty_list_is_respected(self):
+        self.assertEqual(self.select('{"semantic_ids": []}'), [])
