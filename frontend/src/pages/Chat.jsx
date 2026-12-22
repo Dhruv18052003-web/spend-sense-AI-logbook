@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ExpensesPanel from "../components/ExpensesPanel";
 import { fetchChatHistory, sendChatMessage } from "../services/chat";
 
@@ -14,6 +14,7 @@ export default function Chat() {
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState("");
   const [showExpenses, setShowExpenses] = useState(false);
+  const endOfMessagesRef = useRef(null);
 
   const [remainingAmount, setRemainingAmount] = useState(
     localStorage.getItem("trackedAmount") || "--"
@@ -21,6 +22,11 @@ export default function Chat() {
   const [currency, setCurrency] = useState(
     localStorage.getItem("trackedCurrency") || "USD"
   );
+
+  // Keep the newest message in view (also after an expense edit or delete note).
+  useEffect(() => {
+    endOfMessagesRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, isSending]);
 
   // Called by the expenses panel after a list load, edit or delete.
   const handleBalanceChange = useCallback((balance, nextCurrency) => {
@@ -183,6 +189,7 @@ export default function Chat() {
               Thinking...
             </div>
           )}
+          <div ref={endOfMessagesRef} />
         </div>
 
         {error && (

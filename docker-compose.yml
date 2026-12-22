@@ -61,6 +61,8 @@ services:
     container_name: spend-sense-frontend
     restart: unless-stopped
     working_dir: /app
+    environment:
+      VITE_USE_POLLING: "true"   # bind mounts on macOS do not emit file-change events
     command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
     ports:
       - "127.0.0.1:5173:5173"
