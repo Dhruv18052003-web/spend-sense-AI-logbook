@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from users.currency import get_user_currency
 from users.models import Wallet
 from users.timezones import user_today
 
@@ -132,10 +133,7 @@ class ChatView(APIView):
         return wallet
 
     def _get_user_currency(self, user):
-        profile = getattr(user, "profile", None)
-        if profile and profile.currency:
-            return profile.currency
-        return "INR"
+        return get_user_currency(user)
 
     def handle_log_expense(self, user, user_message):
         result = process_expense_message(user, user_message)

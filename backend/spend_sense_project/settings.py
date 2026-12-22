@@ -164,6 +164,7 @@ REST_FRAMEWORK = {
         "chat": os.environ.get("THROTTLE_CHAT", "30/min"),
         "register": os.environ.get("THROTTLE_REGISTER", "10/hour"),
         "login": os.environ.get("THROTTLE_LOGIN", "10/min"),
+        "records": os.environ.get("THROTTLE_RECORDS", "60/min"),
     },
     # Number of reverse proxies in front of Django. 0 = trust only the socket
     # address, so clients cannot dodge limits by faking X-Forwarded-For.

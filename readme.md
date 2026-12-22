@@ -17,6 +17,7 @@ The skill is a lightweight, single-user version of the same idea. It logs expens
 ## Features
 
 - **Chat-based expense logging** — Type "Chips 50" or "Auto 120" and the AI logs it automatically
+- **Edit and delete expenses** — the Expenses button opens a list where you can change or remove an entry; the wallet balance is corrected automatically
 - **Follow-up questions** — "Bought coffee" asks "How much?", and a reply of "50" completes it (kept for 10 minutes)
 - **Income tracking** — "Salary aayi 25000" adds money to your wallet
 - **Natural language queries** — "Last month food ka kharcha?" returns aggregated spending data
@@ -163,6 +164,10 @@ The frontend runs on `http://localhost:5173` and the backend API on `http://loca
 | GET / PATCH | `/api/users/timezone/` | Read or change the user's time zone (IANA name, e.g. `Europe/Rome`) |
 | GET | `/api/chat/intent-test/` | Fetch chat history |
 | POST | `/api/chat/intent-test/` | Send message (triggers AI pipeline) |
+| GET | `/api/records/?limit=50&offset=0` | List your expenses, newest first |
+| PATCH | `/api/records/<id>/` | Edit item, amount, date or category. The wallet balance is adjusted |
+| DELETE | `/api/records/<id>/` | Delete an expense. The amount is returned to the wallet |
+| GET | `/api/records/categories/` | Categories available when editing |
 
 ## Usage Examples
 

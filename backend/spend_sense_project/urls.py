@@ -28,7 +28,7 @@ urlpatterns = [
 
     #App Setup
     path('api/chat/', include('chat.urls')),
-    # path('api/records/', include('records.urls')),
+    path('api/records/', include('records.urls')),
     # path('api/semantic/', include('semantic.urls')),
     path('api/users/', include('users.urls')),   
 ]
