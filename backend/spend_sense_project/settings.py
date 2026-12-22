@@ -117,7 +117,8 @@ def database_from_url(url: str) -> dict:
             "PORT": str(parsed.port or 5432),
         }
     if parsed.scheme == "sqlite":
-        name = unquote(parsed.path.lstrip("/")) or "db.sqlite3"
+        # sqlite:///db.sqlite3 is relative to backend/; sqlite:////abs/path.db is absolute.
+        name = unquote(parsed.path[1:]) or "db.sqlite3"
         return {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / name}
     raise ImproperlyConfigured(f"Unsupported DATABASE_URL scheme: {parsed.scheme!r}")
 
