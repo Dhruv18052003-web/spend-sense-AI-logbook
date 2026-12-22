@@ -68,3 +68,15 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
 
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
+
+
+class TimezoneSerializer(serializers.Serializer):
+    timezone = serializers.CharField(max_length=64)
+
+    def validate_timezone(self, value):
+        value = value.strip()
+        if not is_valid_timezone(value):
+            raise serializers.ValidationError(
+                "Unknown time zone. Use an IANA name such as Europe/Rome."
+            )
+        return value

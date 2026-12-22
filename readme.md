@@ -159,6 +159,7 @@ The frontend runs on `http://localhost:5173` and the backend API on `http://loca
 | POST | `/api/auth/refresh/` | Refresh access token |
 | POST | `/api/users/register/` | Register new user |
 | POST | `/api/users/logout/` | Blacklist refresh token |
+| GET / PATCH | `/api/users/timezone/` | Read or change the user's time zone (IANA name, e.g. `Europe/Rome`) |
 | GET | `/api/chat/intent-test/` | Fetch chat history |
 | POST | `/api/chat/intent-test/` | Send message (triggers AI pipeline) |
 

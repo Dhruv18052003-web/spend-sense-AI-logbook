@@ -123,3 +123,44 @@ class ThrottleTests(TestCase):
             code_b = cb.post("/api/chat/intent-test/", {"message": "x"}, format="json").status_code
         self.assertEqual(codes_a, [200, 200, 429])
         self.assertEqual(code_b, 200)
+
+
+class TimezoneEndpointTests(TestCase):
+    URL = "/api/users/timezone/"
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user("u", password="pw12345678")
+        self.profile = UserProfile.objects.create(user=self.user, currency="EUR", timezone="")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_requires_login(self):
+        self.assertEqual(APIClient().get(self.URL).status_code, 401)
+        self.assertEqual(APIClient().patch(self.URL, {"timezone": "UTC"}, format="json").status_code, 401)
+
+    def test_get_reports_default_when_unset(self):
+        with self.settings(TIME_ZONE="Asia/Kolkata"):
+            resp = self.client.get(self.URL)
+        self.assertEqual(resp.data, {"timezone": "Asia/Kolkata", "is_default": True})
+
+    def test_patch_saves_and_get_reflects_it(self):
+        resp = self.client.patch(self.URL, {"timezone": " Europe/Rome "}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.timezone, "Europe/Rome")
+        self.assertEqual(self.client.get(self.URL).data, {"timezone": "Europe/Rome", "is_default": False})
+
+    def test_patch_rejects_invalid_and_blank(self):
+        for bad in ("Mars/Phobos", "", "   "):
+            with self.subTest(bad=bad):
+                resp = self.client.patch(self.URL, {"timezone": bad}, format="json")
+                self.assertEqual(resp.status_code, 400)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.timezone, "")
+
+    def test_user_without_profile_gets_404_on_patch(self):
+        other = User.objects.create_user("np", password="pw12345678")
+        c = APIClient()
+        c.force_authenticate(other)
+        self.assertEqual(c.patch(self.URL, {"timezone": "UTC"}, format="json").status_code, 404)
