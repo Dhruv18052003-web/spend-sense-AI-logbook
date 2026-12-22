@@ -1,6 +1,5 @@
 import logging
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Sum
@@ -18,7 +17,7 @@ from chat.query_extractor import extract_query
 from chat.query_response_generator import generate_query_response
 from chat.response_generator import generate_log_expense_response
 from chat.semantic_resolver import resolve_semantic
-from chat.services.expense_pipeline import process_expense_message
+from chat.services.expense_pipeline import parse_positive_amount, process_expense_message
 from chat.chitchat_response import generate_chitchat_response
 from chat.gretting_response import generate_greeting_response
 from chat.query_scope_agent import classify_query_scope
@@ -98,6 +97,11 @@ class ChatView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    def _locked_wallet(self, user):
+        """Fetch the user's wallet with a row lock. Call inside transaction.atomic()."""
+        wallet, _ = Wallet.objects.select_for_update().get_or_create(user=user)
+        return wallet
+
     def _get_user_currency(self, user):
         profile = getattr(user, "profile", None)
         if profile and profile.currency:
@@ -126,6 +130,9 @@ class ChatView(APIView):
             )
             return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
+        # DB writes only inside the transaction. The row lock on the wallet
+        # prevents lost updates; the LLM call happens after commit so the
+        # lock is never held during a network request.
         with transaction.atomic():
             Records.objects.create(
                 user=user,
@@ -135,28 +142,27 @@ class ChatView(APIView):
                 spent_at=result["spent_at"],
             )
 
-            wallet, _ = Wallet.objects.get_or_create(user=user)
-            expense_amount = Decimal(str(result["amount"]))
-            wallet.balance -= expense_amount
+            wallet = self._locked_wallet(user)
+            wallet.balance -= result["amount"]
             wallet.save()
 
-            currency_code = self._get_user_currency(user)
+        currency_code = self._get_user_currency(user)
 
-            event_data = {
-                "event": "log_expense",
-                "item": result["raw_label"],
-                "amount": result["amount"],
-                "currency": currency_code,
-                "spent_at": result["spent_at"].isoformat(),
-            }
+        event_data = {
+            "event": "log_expense",
+            "item": result["raw_label"],
+            "amount": str(result["amount"]),
+            "currency": currency_code,
+            "spent_at": result["spent_at"].isoformat(),
+        }
 
-            reply_text = generate_log_expense_response(user_message, event_data)
+        reply_text = generate_log_expense_response(user_message, event_data)
 
-            ChatLogs.objects.create(
-                user=user,
-                user_prompt=user_message,
-                ai_response=reply_text,
-            )
+        ChatLogs.objects.create(
+            user=user,
+            user_prompt=user_message,
+            ai_response=reply_text,
+        )
 
         return Response(
             {
@@ -171,12 +177,9 @@ class ChatView(APIView):
         extracted = add_money_extractor(user_message)
         amount = extracted.get("amount")
 
-        try:
-            amount = Decimal(str(amount))
-        except (InvalidOperation, TypeError):
-            amount = None
+        amount = parse_positive_amount(amount)
 
-        if amount is None or amount <= 0:
+        if amount is None:
             event_data = {
                 "event": "add_money_incomplete",
                 "missing_fields": ["amount"],
@@ -192,25 +195,26 @@ class ChatView(APIView):
             return Response({"reply": reply_text}, status=status.HTTP_200_OK)
 
         with transaction.atomic():
-            wallet, _ = Wallet.objects.get_or_create(user=user)
-            wallet.balance += Decimal(str(amount))
+            wallet = self._locked_wallet(user)
+            wallet.balance += amount
             wallet.save()
-            currency_code = self._get_user_currency(user)
 
-            event_data = {
-                "event": "add_money",
-                "amount": str(amount),
-                "currency": currency_code,
-                "remaining_balance": str(wallet.balance),
-            }
+        currency_code = self._get_user_currency(user)
 
-            reply_text = generate_log_expense_response(user_message, event_data)
+        event_data = {
+            "event": "add_money",
+            "amount": str(amount),
+            "currency": currency_code,
+            "remaining_balance": str(wallet.balance),
+        }
 
-            ChatLogs.objects.create(
-                user=user,
-                user_prompt=user_message,
-                ai_response=reply_text,
-            )
+        reply_text = generate_log_expense_response(user_message, event_data)
+
+        ChatLogs.objects.create(
+            user=user,
+            user_prompt=user_message,
+            ai_response=reply_text,
+        )
 
         return Response(
             {

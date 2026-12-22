@@ -5,7 +5,7 @@ from django.conf import settings
 class ChatLogs(models.Model):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete= models.Case,
+        on_delete=models.CASCADE,
         related_name='chat_logs'
     )
 

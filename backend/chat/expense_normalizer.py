@@ -20,10 +20,14 @@ def normalize_expense(extracted: dict) -> dict:
     if extracted["spent_at"] is None:
         spent_at = date.today()
     else:
-        # convert YYYY-MM-DD string to date object
-        spent_at = datetime.strptime(
-            extracted["spent_at"], "%Y-%m-%d"
-        ).date()
+        # convert YYYY-MM-DD string to date object; a malformed date from
+        # the LLM falls back to today instead of failing the request
+        try:
+            spent_at = datetime.strptime(
+                extracted["spent_at"], "%Y-%m-%d"
+            ).date()
+        except (TypeError, ValueError):
+            spent_at = date.today()
 
     return {
         "raw_label": extracted["raw_label"],

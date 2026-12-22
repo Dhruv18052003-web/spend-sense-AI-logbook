@@ -5,7 +5,9 @@ from datetime import date
 client = OpenAI()
 
 
-SYSTEM_PROMPT = f"""
+def _build_system_prompt() -> str:
+    """Built per call so "today" is never stale in a long-running server."""
+    return f"""
 You are an expense extraction engine for a household money assistant.
 
 Today’s date is: {date.today().isoformat()}
@@ -52,7 +54,7 @@ def extract_expense(user_message: str) -> dict:
     response = client.chat.completions.create(
         model="gpt-5-mini",
         messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": _build_system_prompt()},
             {"role": "user", "content": user_message}
         ],
         temperature=1  # IMPORTANT: deterministic extraction
