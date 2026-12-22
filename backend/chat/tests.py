@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
@@ -78,6 +79,7 @@ class ExpensePipelineTests(TestCase):
 
 class ChatViewWalletTests(TestCase):
     def setUp(self):
+        cache.clear()  # throttle counters live in the cache
         self.user = User.objects.create_user("u", password="pw12345678")
         Wallet.objects.create(user=self.user, balance=Decimal("1000.00"))
         self.concept = semanticConcept.objects.create(semantic_id="t_beverages", description="d")
@@ -254,6 +256,7 @@ class UserLocalDateTests(TestCase):
 
 class OpenAIFailureTests(TestCase):
     def setUp(self):
+        cache.clear()  # throttle counters live in the cache
         self.user = User.objects.create_user("u", password="pw12345678")
         Wallet.objects.create(user=self.user, balance=Decimal("1000.00"))
         self.concept = semanticConcept.objects.create(semantic_id="t_beverages", description="d")

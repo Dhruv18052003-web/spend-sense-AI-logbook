@@ -150,6 +150,18 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+    # Scoped limits, applied by views that set `throttle_scope`.
+    # Each chat message makes several paid OpenAI calls, so it is limited per user.
+    # Counters live in Django's cache (per-process by default; use Redis/Memcached
+    # via CACHES if you run more than one server process).
+    "DEFAULT_THROTTLE_RATES": {
+        "chat": os.environ.get("THROTTLE_CHAT", "30/min"),
+        "register": os.environ.get("THROTTLE_REGISTER", "10/hour"),
+        "login": os.environ.get("THROTTLE_LOGIN", "10/min"),
+    },
+    # Number of reverse proxies in front of Django. 0 = trust only the socket
+    # address, so clients cannot dodge limits by faking X-Forwarded-For.
+    "NUM_PROXIES": int(os.environ.get("NUM_PROXIES", "0")),
 }
 
 # The frontend stores the rotated refresh token returned by /api/auth/refresh/

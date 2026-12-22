@@ -6,6 +6,7 @@ from records.models import Records
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from users.models import Wallet
 from users.timezones import user_today
@@ -24,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 class ChatView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "chat"
 
     def get(self, request):
         user = request.user

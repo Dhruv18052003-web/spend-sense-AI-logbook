@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone as dt_timezone
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
@@ -58,6 +59,9 @@ class UserTodayTests(TestCase):
 
 
 class RegistrationTimezoneTests(TestCase):
+    def setUp(self):
+        cache.clear()  # throttle counters live in the cache
+
     def post(self, **extra):
         return APIClient().post("/api/users/register/", {**REGISTER, **extra}, format="json")
 
@@ -74,3 +78,48 @@ class RegistrationTimezoneTests(TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn("timezone", resp.data)
         self.assertEqual(User.objects.count(), 0)
+
+
+class ThrottleTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_register_is_rate_limited(self):
+        from rest_framework.throttling import ScopedRateThrottle
+
+        rates = {"register": "2/min", "login": "10/min", "chat": "30/min"}
+        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates):
+            codes = [
+                APIClient().post("/api/users/register/", {**REGISTER, "username": f"u{i}"}, format="json").status_code
+                for i in range(3)
+            ]
+        self.assertEqual(codes, [201, 201, 429])
+
+    def test_login_is_rate_limited_and_still_works(self):
+        from rest_framework.throttling import ScopedRateThrottle
+
+        User.objects.create_user("ab", password="pw12345678")
+        rates = {"register": "10/hour", "login": "2/min", "chat": "30/min"}
+        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates):
+            codes = [
+                APIClient().post("/api/auth/login/", {"username": "ab", "password": "pw12345678"}, format="json").status_code
+                for _ in range(3)
+            ]
+        self.assertEqual(codes, [200, 200, 429])
+
+    def test_chat_is_rate_limited_per_user(self):
+        from rest_framework.throttling import ScopedRateThrottle
+
+        rates = {"register": "10/hour", "login": "10/min", "chat": "2/min"}
+        a = User.objects.create_user("a", password="pw12345678")
+        b = User.objects.create_user("b", password="pw12345678")
+        ca, cb = APIClient(), APIClient()
+        ca.force_authenticate(a)
+        cb.force_authenticate(b)
+        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates), \
+             patch("chat.views.classify_intent", return_value={"intent": "chitchat"}), \
+             patch("chat.views.generate_chitchat_response", return_value="ok"):
+            codes_a = [ca.post("/api/chat/intent-test/", {"message": "x"}, format="json").status_code for _ in range(3)]
+            code_b = cb.post("/api/chat/intent-test/", {"message": "x"}, format="json").status_code
+        self.assertEqual(codes_a, [200, 200, 429])
+        self.assertEqual(code_b, 200)
